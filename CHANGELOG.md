@@ -1,5 +1,16 @@
 # Changelog
 
+## 1.2.1
+
+### Fixed
+- **Devices are remembered per network.** Regular scans on another network (a café, the office) no longer mark every device at home as offline, send "device offline" alerts for watched home devices, or report every device of the new network as new. The first scan of any network reports nobody as new, a device that travels with you is no longer logged as an address change, and the history chart counts the scanned network only. Device lists from 1.2.0 are attached to their network the first time its router is seen.
+- A scan that finds nobody but this PC (for example just after waking from sleep, before Wi-Fi is back) no longer counts as a missed scan for every device.
+- A phone that switches to a new private (random) MAC address, and announces the same name, keeps its entry, your name, notes and watch mark instead of showing up as a new device.
+- Web page titles and server greetings are cut at the stated length (the space between words was not counted).
+
+### Tests
+- Fuzz-style tests for every reply parser (DNS/mDNS, LLMNR, NetBIOS, SSDP, WS-Discovery, SNMP, HTTP titles and banners) and for typed address ranges: random bytes, shaped noise and mutated real replies never panic or stall.
+
 ## 1.2.0
 
 ### Added

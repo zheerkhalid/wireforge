@@ -400,4 +400,8 @@ pub struct KnownDevice {
     pub services: Vec<String>,
     pub snmp_name: Option<String>,
     pub snmp_descr: Option<String>,
+    /// The network the device was last seen on: the MAC address of that
+    /// network's router (empty when unknown, as in books from 1.2.0).
+    /// Scans of one network never mark the devices of another offline.
+    pub network: String,
 }

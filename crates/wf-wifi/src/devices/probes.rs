@@ -71,21 +71,25 @@ pub fn http_request(host: &str) -> Vec<u8> {
 fn tidy(raw: &str, max_chars: usize) -> Option<String> {
     let decoded = decode_entities(raw);
     let mut out = String::new();
+    let mut count = 0usize;
     let mut space = false;
     for c in decoded.chars() {
         if c.is_whitespace() || c.is_control() {
-            space = !out.is_empty();
+            space = count > 0;
             continue;
+        }
+        // The space before a word counts too: at most `max_chars`, then "…".
+        let needed = if space { 2 } else { 1 };
+        if count + needed > max_chars {
+            out.push('…');
+            break;
         }
         if space {
             out.push(' ');
             space = false;
         }
         out.push(c);
-        if out.chars().count() >= max_chars {
-            out.push('…');
-            break;
-        }
+        count += needed;
     }
     (!out.is_empty()).then_some(out)
 }
@@ -234,6 +238,12 @@ mod tests {
         let t = html_title(&long).unwrap_or_default();
         assert_eq!(t.chars().count(), 81);
         assert!(t.ends_with('…'));
+        // Spaces count towards the limit, and a text that fits is not cut.
+        let spaced = format!("<title>{}</title>", "a ".repeat(200));
+        let t = html_title(&spaced).unwrap_or_default();
+        assert!(t.chars().count() <= 81 && t.ends_with('…'), "{t}");
+        let exact = format!("<title>{}</title>", "y".repeat(80));
+        assert_eq!(html_title(&exact), Some("y".repeat(80)));
         // Unknown and broken entities are kept as written.
         assert_eq!(html_title("<title>A &bogus; B &#xZZ; &</title>").as_deref(), Some("A &bogus; B &#xZZ; &"));
         // Kurdish and Arabic titles survive.

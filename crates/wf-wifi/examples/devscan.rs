@@ -56,6 +56,10 @@ fn main() {
                 n(&|d| d.is_gateway),
                 n(&|d| d.is_self),
             );
+            println!(
+                "network identified by its router's MAC (devices remembered per network): {}",
+                !devices::network_of(&found).is_empty()
+            );
             let ports: usize = found.iter().map(|d| d.ports.len()).sum();
             let kinds = |t: devices::DeviceType| {
                 found

@@ -69,6 +69,17 @@ pub fn key_of(d: &KnownDevice) -> &str {
     }
 }
 
+/// The network a scan was of: the MAC address of the router it found
+/// (empty when no router answered with one).
+pub fn network_of(found: &[FoundDevice]) -> String {
+    found
+        .iter()
+        .filter(|f| f.is_gateway && !f.is_self)
+        .map(|f| f.mac.trim().to_ascii_uppercase())
+        .find(|m| !m.is_empty())
+        .unwrap_or_default()
+}
+
 /// The user's label, else the discovered name, else the vendor (may be empty).
 fn short_name(d: &KnownDevice) -> String {
     let pick = [
@@ -166,7 +177,29 @@ impl DeviceBook {
     /// row; that, its return, a new device and an address change are written
     /// to the history.
     pub fn merge_report(&mut self, found: &[FoundDevice], now_unix: i64) -> MergeReport {
-        let first_scan = self.devices.is_empty();
+        let net = network_of(found);
+        // A book from before devices were tied to a network: when this
+        // network's router is in it, its devices are this network's.
+        if !net.is_empty()
+            && self
+                .devices
+                .iter()
+                .any(|d| d.network.is_empty() && d.mac.eq_ignore_ascii_case(&net))
+        {
+            for d in self.devices.iter_mut().filter(|d| d.network.is_empty()) {
+                d.network = net.clone();
+            }
+        }
+        // The first scan of a network reports no "new" devices.
+        let first_scan = !self.devices.iter().any(|d| d.network == net);
+        // A scan that found nothing but this PC (adapter still waking up,
+        // Wi-Fi not connected yet) says nothing about who left.
+        let conclusive = found.iter().any(|f| !f.is_self);
+        let found_macs: Vec<String> = found
+            .iter()
+            .map(|f| f.mac.trim().to_ascii_uppercase())
+            .filter(|m| !m.is_empty())
+            .collect();
         let mut report = MergeReport::default();
         let mut seen = vec![false; self.devices.len()];
         let mut events: Vec<DeviceEvent> = Vec::new();
@@ -178,16 +211,38 @@ impl DeviceBook {
                 }
                 self.devices
                     .iter()
-                    .position(|d| d.mac.is_empty() && d.last_ip == f.ip)
+                    .position(|d| d.mac.is_empty() && d.last_ip == f.ip && d.network == net)
             } else {
                 self.devices
                     .iter()
                     .position(|d| d.mac.eq_ignore_ascii_case(&mac))
                     .or_else(|| {
                         // Seen before at this address, but without a MAC.
-                        self.devices
-                            .iter()
-                            .position(|d| d.mac.is_empty() && !f.ip.is_empty() && d.last_ip == f.ip)
+                        self.devices.iter().position(|d| {
+                            d.mac.is_empty() && !f.ip.is_empty() && d.last_ip == f.ip && d.network == net
+                        })
+                    })
+                    .or_else(|| {
+                        // A phone that picked a new private (random) MAC:
+                        // the one device of this network with the same name
+                        // and a private MAC that is not here under its old one.
+                        let name = f.name.as_deref().map(str::trim).filter(|n| !n.is_empty())?;
+                        if !f.random_mac || f.is_self {
+                            return None;
+                        }
+                        let mut same = self.devices.iter().enumerate().filter(|(i, d)| {
+                            d.random_mac
+                                && !d.is_self
+                                && d.network == net
+                                && !d.mac.is_empty()
+                                && !seen.get(*i).copied().unwrap_or(false)
+                                && !found_macs.iter().any(|m| m.eq_ignore_ascii_case(&d.mac))
+                                && d.name.as_deref().is_some_and(|n| n.trim().eq_ignore_ascii_case(name))
+                        });
+                        match (same.next(), same.next()) {
+                            (Some((i, _)), None) => Some(i),
+                            _ => None,
+                        }
                     })
             };
             let (index, fresh) = match index {
@@ -213,6 +268,11 @@ impl DeviceBook {
             };
             if !mac.is_empty() {
                 d.mac = mac.clone();
+            }
+            // An address on another network is not an address change.
+            let same_network = net.is_empty() || d.network == net;
+            if !net.is_empty() {
+                d.network = net.clone();
             }
             let old_ip = d.last_ip.clone();
             d.last_seen = now_unix;
@@ -278,7 +338,12 @@ impl DeviceBook {
                         old_ip: String::new(),
                     });
                 }
-                if !old_ip.is_empty() && !f.ip.is_empty() && old_ip != f.ip && !d.mac.is_empty() {
+                if same_network
+                    && !old_ip.is_empty()
+                    && !f.ip.is_empty()
+                    && old_ip != f.ip
+                    && !d.mac.is_empty()
+                {
                     report.moved.push(key.clone());
                     events.push(DeviceEvent {
                         at: now_unix,
@@ -291,13 +356,17 @@ impl DeviceBook {
                 }
             }
         }
-        // Everything this scan did not see.
+        // Everything this scan did not see. Devices of other networks are
+        // not here to answer, but they have not left their own network.
         for (i, d) in self.devices.iter_mut().enumerate() {
             if seen.get(i).copied().unwrap_or(false) {
                 continue;
             }
             d.online = false;
             d.rtt_ms = None;
+            if d.network != net || !conclusive {
+                continue;
+            }
             d.missed = d.missed.saturating_add(1);
             if d.missed == OFFLINE_AFTER && !d.gone {
                 d.gone = true;
@@ -321,7 +390,7 @@ impl DeviceBook {
         self.scans.push(ScanRecord {
             at: now_unix,
             online: self.devices.iter().filter(|d| d.online).count() as u32,
-            total: self.devices.len() as u32,
+            total: self.devices.iter().filter(|d| d.network == net).count() as u32,
         });
         if self.scans.len() > MAX_SCANS {
             let extra = self.scans.len() - MAX_SCANS;
@@ -520,6 +589,132 @@ mod tests {
         book.set_label(B, "ghost");
         book.set_label("", "ghost");
         assert_eq!(book.devices.len(), 1);
+    }
+
+    fn router(ip: &str, mac: &str) -> FoundDevice {
+        FoundDevice {
+            is_gateway: true,
+            ..found(ip, mac)
+        }
+    }
+
+    const HOME_GW: &str = "00:00:5E:00:53:01";
+    const CAFE_GW: &str = "00:00:5E:00:53:91";
+
+    #[test]
+    fn another_network_neither_floods_new_nor_marks_home_offline() {
+        let mut book = DeviceBook::default();
+        let home = [router("192.0.2.1", HOME_GW), found("192.0.2.2", A), found("192.0.2.3", B)];
+        book.merge_report(&home, 1000);
+        book.set_watch(B, true);
+        assert!(book.devices.iter().all(|d| d.network == HOME_GW));
+        // The laptop goes to a cafe: regular scans there.
+        let cafe = [
+            router("198.51.100.1", CAFE_GW),
+            found("198.51.100.20", C),
+            found("198.51.100.21", "00:00:5E:00:53:D1"),
+        ];
+        for t in [2000, 3000, 4000, 5000] {
+            let r = book.merge_report(&cafe, t);
+            assert!(r.new.is_empty(), "the first visit to a network reports nobody as new");
+            assert!(r.offline.is_empty(), "home devices did not leave home");
+            assert!(r.back.is_empty() && r.moved.is_empty());
+        }
+        let b = book.get(B).cloned().unwrap_or_default();
+        assert!(!b.online && !b.gone && b.missed == 0);
+        assert_eq!(b.network, HOME_GW);
+        // Back home: nothing came back because nothing left.
+        let r = book.merge_report(&home, 6000);
+        assert_eq!(r, MergeReport::default());
+        assert!(book.events.is_empty(), "{:?}", book.events);
+        // A new device at the cafe on a later visit is new there.
+        let mut cafe2 = cafe.to_vec();
+        cafe2.push(found("198.51.100.30", "00:00:5E:00:53:D2"));
+        let r = book.merge_report(&cafe2, 7000);
+        assert_eq!(r.new, vec!["00:00:5E:00:53:D2".to_string()]);
+        // Scan records count the scanned network only.
+        assert_eq!(book.scans.last().map(|s| (s.online, s.total)), Some((4, 4)));
+    }
+
+    #[test]
+    fn a_device_that_travels_is_not_an_address_change() {
+        let mut book = DeviceBook::default();
+        book.merge_report(&[router("192.0.2.1", HOME_GW), found("192.0.2.2", A)], 1000);
+        book.merge_report(&[router("198.51.100.1", CAFE_GW)], 2000);
+        let r = book.merge_report(&[router("198.51.100.1", CAFE_GW), found("198.51.100.7", A)], 3000);
+        assert!(r.moved.is_empty() && r.new.is_empty());
+        assert_eq!(book.get(A).map(|d| d.network.clone()), Some(CAFE_GW.to_string()));
+        assert_eq!(book.devices.iter().filter(|d| d.mac == A).count(), 1);
+    }
+
+    #[test]
+    fn devices_from_an_older_book_join_their_network() {
+        // A book from 1.2.0: no network recorded.
+        let mut book = DeviceBook::default();
+        book.merge_report(&[found("192.0.2.1", HOME_GW), found("192.0.2.2", A), found("192.0.2.3", B)], 1000);
+        assert!(book.devices.iter().all(|d| d.network.is_empty()));
+        // The router is recognised: every old device belongs to its network,
+        // so B is missed as before and A is not new.
+        let home = [router("192.0.2.1", HOME_GW), found("192.0.2.2", A)];
+        let r = book.merge_report(&home, 2000);
+        assert!(r.new.is_empty());
+        book.merge_report(&home, 3000);
+        assert_eq!(book.get(B).map(|d| (d.gone, d.network.clone())), Some((true, HOME_GW.to_string())));
+    }
+
+    #[test]
+    fn a_scan_that_finds_nobody_marks_nobody_gone() {
+        let mut book = DeviceBook::default();
+        let me = FoundDevice {
+            is_self: true,
+            ..found("192.0.2.50", C)
+        };
+        book.merge_report(&[router("192.0.2.1", HOME_GW), found("192.0.2.2", A), me.clone()], 1000);
+        book.set_watch(A, true);
+        // Just after waking from sleep the adapter answers nothing yet.
+        for t in [2000, 3000, 4000] {
+            let r = book.merge_report(std::slice::from_ref(&me), t);
+            assert!(r.offline.is_empty());
+        }
+        assert_eq!(book.get(A).map(|d| (d.online, d.missed, d.gone)), Some((false, 0, false)));
+        assert!(book.events.is_empty());
+    }
+
+    #[test]
+    fn a_phone_with_a_new_private_mac_is_the_same_phone() {
+        let phone = |mac: &str, ip: &str| FoundDevice {
+            name: Some("Ava's Phone".into()),
+            random_mac: true,
+            ..found(ip, mac)
+        };
+        let mut book = DeviceBook::default();
+        book.merge_report(&[router("192.0.2.1", HOME_GW), phone("DA:00:00:00:00:01", "192.0.2.40")], 1000);
+        let old_key = "DA:00:00:00:00:01";
+        book.set_label(old_key, "Ava");
+        book.set_watch(old_key, true);
+        // The phone rotates its private address.
+        let r = book.merge_report(&[router("192.0.2.1", HOME_GW), phone("DA:00:00:00:00:02", "192.0.2.41")], 2000);
+        assert!(r.new.is_empty(), "{r:?}");
+        assert_eq!(book.devices.len(), 2);
+        let d = book.get("DA:00:00:00:00:02").cloned().unwrap_or_default();
+        assert_eq!((d.label.as_str(), d.watch, d.first_seen), ("Ava", true, 1000));
+        assert!(book.get(old_key).is_none());
+        // Two phones online together with the same name stay two devices.
+        let r = book.merge_report(
+            &[
+                router("192.0.2.1", HOME_GW),
+                phone("DA:00:00:00:00:02", "192.0.2.41"),
+                phone("DA:00:00:00:00:03", "192.0.2.42"),
+            ],
+            3000,
+        );
+        assert_eq!(r.new, vec!["DA:00:00:00:00:03".to_string()]);
+        // A private MAC without a name, or a name on a fixed MAC, is not guessed.
+        let r = book.merge_report(
+            &[router("192.0.2.1", HOME_GW), found("192.0.2.43", "DA:00:00:00:00:04")],
+            4000,
+        );
+        assert_eq!(r.new.len(), 1);
     }
 
     #[test]

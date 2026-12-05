@@ -12,9 +12,11 @@ pub mod targets;
 pub mod wsd;
 #[cfg(test)]
 mod scan_tests;
+#[cfg(test)]
+mod fuzz_tests;
 
 pub use backend::{NetBackend, RealNet, SnmpInfo};
-pub use book::{key_of as book_key, DeviceBook, MergeReport, OFFLINE_AFTER};
+pub use book::{key_of as book_key, network_of, DeviceBook, MergeReport, OFFLINE_AFTER};
 pub use kind::DeviceType;
 pub use names::Names;
 pub use net::{attached_networks, AttachedNetwork};
