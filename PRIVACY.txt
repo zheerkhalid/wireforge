@@ -50,10 +50,23 @@ Only when you click:
 On your local network
 ---------------------
 The device scan asks each address of the network your PC is directly
-attached to who is there (ARP, ping and name queries such as mDNS, NetBIOS
-and SSDP). It only ever runs on private address ranges and never looks
-outside your local network. It runs when you click Scan, or every ten
-minutes if you turn that on.
+attached to (or the private ranges you type under Scan options, at most
+1,024 addresses) who is there: ARP, ping, and name queries such as mDNS,
+NetBIOS, LLMNR, SSDP, WS-Discovery and reverse DNS to your own DNS server.
+If "Check common ports" is on, it also tries a short list of 22 well-known
+ports on each device found and reads the title of a web page or the greeting
+of an SSH/FTP server; it never logs in. SNMP is off unless you turn it on
+and enter a community string; it then only reads the device name and
+description (no writes). The community string is encrypted for your Windows
+account (DPAPI) and never exported. Scans only ever run on private address
+ranges and never look outside your local network. They run when you click
+Scan, or regularly (every 5 to 60 minutes) if you turn that on.
+
+The device list, your names, notes and tags, and the device history are
+stored in devices.json in the folder above. The inventory of this PC
+(hardware, Windows, updates, installed programs) is read from Windows only
+when you open "This PC" and is kept in memory; it is saved only when you
+export it. WireForge does not read other computers over WMI.
 
 Host-name lookups for remote addresses (reverse DNS, sent to your own DNS
 server) are off unless you turn them on.

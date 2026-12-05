@@ -167,6 +167,28 @@ pub fn open_url(url: &str) -> Result<(), String> {
     shell_execute("open", url, "")
 }
 
+/// Opens Remote Desktop Connection for a device. Only a plain IPv4
+/// address is accepted, so nothing else can reach the command line.
+pub fn open_rdp(ip: &str) -> Result<(), String> {
+    let ip: std::net::Ipv4Addr = ip
+        .trim()
+        .parse()
+        .map_err(|_| "Remote Desktop needs an IPv4 address.".to_string())?;
+    shell_execute("open", "mstsc.exe", &format!("/v:{ip}"))
+}
+
+/// The Explorer path of a device's shared folders: `\\192.168.1.5`.
+pub fn share_path(ip: &str) -> Option<String> {
+    let ip: std::net::Ipv4Addr = ip.trim().parse().ok()?;
+    Some(format!(r"\\{ip}"))
+}
+
+/// Opens a device's shared folders in File Explorer (`\\192.168.1.5`).
+pub fn open_share(ip: &str) -> Result<(), String> {
+    let path = share_path(ip).ok_or_else(|| "Shared folders need an IPv4 address.".to_string())?;
+    shell_execute("open", &path, "")
+}
+
 /// Opens a folder in File Explorer.
 pub fn open_folder(path: &std::path::Path) -> Result<(), String> {
     if !path.is_dir() {

@@ -299,6 +299,15 @@ impl Icon {
     pub const BLOCKED: Icon = Icon("\u{E72E}");
     pub const ADD: Icon = Icon("\u{E710}");
     pub const UNDO: Icon = Icon("\u{E7A7}");
+    pub const CAMERA: Icon = Icon("\u{E722}");
+    pub const NAS: Icon = Icon("\u{EDA2}");
+    pub const IOT: Icon = Icon("\u{EA80}");
+    pub const HISTORY: Icon = Icon("\u{E81C}");
+    pub const MAP: Icon = Icon("\u{E707}");
+    pub const POWER: Icon = Icon("\u{E7E8}");
+    pub const TAG: Icon = Icon("\u{E8EC}");
+    pub const NOTE: Icon = Icon("\u{E70B}");
+    pub const BELL: Icon = Icon("\u{EA8F}");
 
     /// The glyph, or an empty string when the icon font is unavailable.
     pub fn glyph(self) -> &'static str {

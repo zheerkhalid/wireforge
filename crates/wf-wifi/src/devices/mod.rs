@@ -1,25 +1,33 @@
 //! Devices on the local network.
 
+pub mod backend;
 mod book;
+pub mod kind;
 mod names;
 mod net;
 pub mod packets;
+pub mod probes;
+pub mod snmp;
+pub mod targets;
+pub mod wsd;
+#[cfg(test)]
+mod scan_tests;
 
-pub use book::DeviceBook;
+pub use backend::{NetBackend, RealNet, SnmpInfo};
+pub use book::{key_of as book_key, DeviceBook, MergeReport, OFFLINE_AFTER};
+pub use kind::DeviceType;
+pub use names::Names;
 pub use net::{attached_networks, AttachedNetwork};
 
 use crate::oui;
 use crate::types::*;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::net::Ipv4Addr;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
 use std::sync::Mutex;
 
 /// The largest network that is scanned: a /22 (1,024 addresses).
 pub const MIN_SCAN_PREFIX: u8 = 22;
-const SWEEP_THREADS: usize = 64;
-/// A host that answered ARP: address, MAC, ping time.
-type Live = (Ipv4Addr, [u8; 6], Option<u32>);
 
 impl Subnet {
     fn mask(&self) -> u32 {
@@ -111,8 +119,14 @@ pub struct ScanOptions {
     pub self_ip: Option<Ipv4Addr>,
     pub self_mac: String,
     pub gateway: Option<Ipv4Addr>,
-    /// Ask mDNS / NetBIOS / SSDP / reverse DNS for names.
+    /// Ask mDNS / NetBIOS / LLMNR / SSDP / WS-Discovery / reverse DNS for names.
     pub resolve_names: bool,
+    /// Addresses typed by the user. Empty: scan `subnet`.
+    pub ranges: Vec<targets::Range>,
+    /// Check the small list of common ports on each device found.
+    pub probe_ports: bool,
+    /// SNMP v2c community to read `sysName` / `sysDescr` with; `None` = off.
+    pub snmp_community: Option<String>,
 }
 
 impl ScanOptions {
@@ -124,6 +138,9 @@ impl ScanOptions {
             self_mac: network.self_mac.clone(),
             gateway: network.gateway,
             resolve_names,
+            ranges: Vec::new(),
+            probe_ports: false,
+            snmp_community: None,
         }
     }
 }
@@ -136,6 +153,30 @@ pub fn default_network() -> Option<AttachedNetwork> {
         .find(|n| n.subnet.scan_refusal().is_none())
 }
 
+/// The steps of a scan, in order.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Phase {
+    /// Asking every address who is there (ARP, ping).
+    Sweep,
+    /// Checking common ports on the devices found.
+    Ports,
+    /// Asking the devices found for their names.
+    Names,
+    /// Reading SNMP descriptions.
+    Snmp,
+}
+
+/// What a cancelled scan returns.
+pub const CANCELLED: &str = "The scan was cancelled.";
+
+/// Time limits, in milliseconds.
+const PING_MS: u32 = 400;
+const ALIVE_MS: u32 = 250;
+const PORT_MS: u32 = 400;
+const HTTP_MS: u32 = 1500;
+const BANNER_MS: u32 = 1000;
+const SNMP_MS: u32 = 800;
+
 /// ARP + ping sweep of a directly attached private subnet, then name
 /// lookups. `progress(done, total)` is called as hosts are probed.
 /// Refuses networks for which `scan_refusal` gives a reason, and networks
@@ -146,125 +187,342 @@ pub fn scan(
     cancel: &AtomicBool,
     progress: &(dyn Fn(u32, u32) + Sync),
 ) -> Result<Vec<FoundDevice>, String> {
-    const CANCELLED: &str = "The scan was cancelled.";
-    let subnet = options.subnet;
-    if let Some(reason) = subnet.scan_refusal() {
-        return Err(reason);
-    }
-    // The network must be one this PC is directly attached to.
-    let attached = attached_networks();
-    let adapter = attached
-        .iter()
-        .filter(|n| n.subnet.contains(subnet.network()) && n.subnet.contains(subnet.broadcast()))
-        .find(|n| options.self_ip.is_none_or(|ip| ip == n.self_ip))
-        .or_else(|| {
-            attached.iter().find(|n| {
-                n.subnet.contains(subnet.network()) && n.subnet.contains(subnet.broadcast())
-            })
-        })
-        .ok_or_else(|| {
-            format!(
-                "{} is not a network this PC is directly connected to, so it is not scanned.",
-                subnet.cidr()
-            )
-        })?;
-    let self_ip = adapter.self_ip;
-
-    let hosts: Vec<Ipv4Addr> = subnet
-        .hosts()
-        .into_iter()
-        .filter(|ip| *ip != self_ip)
-        .collect();
-    let total = hosts.len() as u32;
-    let next = AtomicUsize::new(0);
-    let done = AtomicU32::new(0);
-    let live: Mutex<Vec<Live>> = Mutex::new(Vec::new());
-    let worker = || {
-        let pinger = net::Pinger::new();
-        loop {
-            if cancel.load(Ordering::Relaxed) {
-                break;
-            }
-            let Some(&ip) = hosts.get(next.fetch_add(1, Ordering::Relaxed)) else {
-                break;
-            };
-            if let Some(mac) = net::arp(ip, self_ip) {
-                let rtt = pinger.as_ref().and_then(|p| p.ping(ip, 400));
-                live.lock()
-                    .unwrap_or_else(|e| e.into_inner())
-                    .push((ip, mac, rtt));
-            }
-            progress(done.fetch_add(1, Ordering::Relaxed) + 1, total);
+    scan_with(&RealNet, options, cancel, &|phase, done, total| {
+        if phase == Phase::Sweep {
+            progress(done, total)
         }
+    })
+}
+
+/// Runs `job` for every item on up to `threads` threads (this one included).
+fn parallel<T: Sync>(items: &[T], threads: usize, cancel: &AtomicBool, job: impl Fn(&T) + Sync) {
+    let next = AtomicUsize::new(0);
+    let worker = || loop {
+        if cancel.load(Ordering::Relaxed) {
+            break;
+        }
+        let Some(item) = items.get(next.fetch_add(1, Ordering::Relaxed)) else {
+            break;
+        };
+        job(item);
     };
     std::thread::scope(|scope| {
-        for _ in 1..SWEEP_THREADS.min(hosts.len()) {
+        for _ in 1..threads.min(items.len()) {
             let spawned = std::thread::Builder::new()
-                .name("wf-sweep".into())
+                .name("wf-scan".into())
                 .stack_size(256 * 1024)
                 .spawn_scoped(scope, worker);
             if spawned.is_err() {
                 break;
             }
         }
-        // This thread works too, so the sweep runs even if no thread could start.
+        // This thread works too, so the job runs even if no thread could start.
         worker();
+    });
+}
+
+/// One address that answered the sweep.
+#[derive(Clone, Copy)]
+struct Live {
+    ip: Ipv4Addr,
+    mac: Option<[u8; 6]>,
+    rtt: Option<u32>,
+    /// Index into the attached networks of the network it is on.
+    link: Option<usize>,
+}
+
+/// The scan against any backend: see [`scan`]. Custom `ranges` may include
+/// private networks this PC is not attached to; those are found by ping and
+/// a TCP connection to a few common ports instead of ARP.
+pub fn scan_with(
+    net: &dyn NetBackend,
+    options: &ScanOptions,
+    cancel: &AtomicBool,
+    progress: &(dyn Fn(Phase, u32, u32) + Sync),
+) -> Result<Vec<FoundDevice>, String> {
+    let attached = net.attached();
+    let custom = !options.ranges.is_empty();
+    // The addresses to check, and the network the scan is "about".
+    let (hosts, primary): (Vec<Ipv4Addr>, usize) = if custom {
+        for r in &options.ranges {
+            if !targets::is_private(r.first) || !targets::is_private(r.last) {
+                return Err(format!(
+                    "{} is not a private network, and only home and office networks are scanned.",
+                    r.text()
+                ));
+            }
+        }
+        let all = targets::expand(&options.ranges);
+        if all.len() > targets::MAX_ADDRESSES {
+            return Err(format!(
+                "At most {} addresses are scanned at once.",
+                targets::MAX_ADDRESSES
+            ));
+        }
+        let primary = attached
+            .iter()
+            .position(|n| n.subnet.scan_refusal().is_none())
+            .or_else(|| (!attached.is_empty()).then_some(0))
+            .ok_or_else(|| "This PC is not connected to a network.".to_string())?;
+        (all, primary)
+    } else {
+        let subnet = options.subnet;
+        if let Some(reason) = subnet.scan_refusal() {
+            return Err(reason);
+        }
+        let inside = |n: &AttachedNetwork| {
+            n.subnet.contains(subnet.network()) && n.subnet.contains(subnet.broadcast())
+        };
+        let primary = attached
+            .iter()
+            .position(|n| inside(n) && options.self_ip.is_none_or(|ip| ip == n.self_ip))
+            .or_else(|| attached.iter().position(inside))
+            .ok_or_else(|| {
+                format!(
+                    "{} is not a network this PC is directly connected to, so it is not scanned.",
+                    subnet.cidr()
+                )
+            })?;
+        (subnet.hosts(), primary)
+    };
+    let own: HashSet<Ipv4Addr> = attached.iter().map(|n| n.self_ip).collect();
+    let probe: Vec<Ipv4Addr> = hosts.iter().copied().filter(|ip| !own.contains(ip)).collect();
+    // The attached network each address is on (ARP works only there).
+    let link_of = |ip: Ipv4Addr| {
+        attached.iter().position(|n| {
+            n.subnet.scan_refusal().is_none()
+                && n.subnet.contains(ip)
+                && ip != n.subnet.network()
+                && ip != n.subnet.broadcast()
+        })
+    };
+
+    // 1. Sweep.
+    let total = probe.len() as u32;
+    progress(Phase::Sweep, 0, total);
+    let done = AtomicU32::new(0);
+    let live: Mutex<Vec<Live>> = Mutex::new(Vec::new());
+    parallel(&probe, 64, cancel, |&ip| {
+        let link = link_of(ip);
+        let mac = link
+            .and_then(|i| attached.get(i))
+            .and_then(|n| net.arp(ip, n.self_ip));
+        // On the link, ARP decides; elsewhere ping, then a few common ports.
+        let rtt = if mac.is_some() || link.is_none() {
+            net.ping(ip, PING_MS)
+        } else {
+            None
+        };
+        let alive = mac.is_some()
+            || rtt.is_some()
+            || (link.is_none()
+                && probes::ALIVE_PORTS
+                    .iter()
+                    .any(|p| !cancel.load(Ordering::Relaxed) && net.tcp_open(ip, *p, ALIVE_MS)));
+        if alive {
+            live.lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .push(Live { ip, mac, rtt, link });
+        }
+        progress(Phase::Sweep, done.fetch_add(1, Ordering::Relaxed) + 1, total);
     });
     if cancel.load(Ordering::Relaxed) {
         return Err(CANCELLED.into());
     }
+    let mut found: BTreeMap<Ipv4Addr, Live> = live
+        .into_inner()
+        .unwrap_or_else(|e| e.into_inner())
+        .into_iter()
+        .map(|l| (l.ip, l))
+        .collect();
+    // Devices that answered Windows earlier but slept through the sweep.
+    let wanted: HashSet<Ipv4Addr> = probe.iter().copied().collect();
+    for (i, n) in attached.iter().enumerate() {
+        if n.subnet.scan_refusal().is_some() || !probe.iter().any(|ip| n.subnet.contains(*ip)) {
+            continue;
+        }
+        for (ip, mac) in net.neighbours(&n.subnet, n.if_index) {
+            if wanted.contains(&ip) {
+                found.entry(ip).or_insert(Live {
+                    ip,
+                    mac: Some(mac),
+                    rtt: None,
+                    link: Some(i),
+                });
+            }
+        }
+    }
+    // This PC itself, in each scanned network it has an address in.
+    let mut selves: Vec<usize> = Vec::new();
+    for (i, n) in attached.iter().enumerate() {
+        let scanned = if custom {
+            hosts.contains(&n.self_ip)
+        } else {
+            i == primary
+        };
+        if scanned && !selves.iter().any(|j| attached.get(*j).map(|m| m.self_ip) == Some(n.self_ip)) {
+            selves.push(i);
+        }
+    }
+    let gateways: HashSet<Ipv4Addr> = attached
+        .iter()
+        .filter_map(|n| n.gateway)
+        .chain(options.gateway)
+        .collect();
+    let others: Vec<Ipv4Addr> = found.keys().copied().collect();
 
-    let mut devices: BTreeMap<Ipv4Addr, FoundDevice> = BTreeMap::new();
-    let device = |ip: Ipv4Addr, mac: Option<[u8; 6]>, rtt: Option<u32>| {
+    // 2. Ports.
+    let mut ports: HashMap<Ipv4Addr, Vec<OpenPort>> = HashMap::new();
+    if options.probe_ports && !others.is_empty() {
+        let jobs: Vec<(Ipv4Addr, u16)> = others
+            .iter()
+            .flat_map(|ip| probes::COMMON_PORTS.iter().map(move |(p, _, _)| (*ip, *p)))
+            .collect();
+        let total = jobs.len() as u32;
+        let done = AtomicU32::new(0);
+        progress(Phase::Ports, 0, total);
+        let open: Mutex<Vec<(Ipv4Addr, u16)>> = Mutex::new(Vec::new());
+        parallel(&jobs, 64, cancel, |&(ip, port)| {
+            if net.tcp_open(ip, port, PORT_MS) {
+                open.lock().unwrap_or_else(|e| e.into_inner()).push((ip, port));
+            }
+            progress(Phase::Ports, done.fetch_add(1, Ordering::Relaxed) + 1, total);
+        });
+        if cancel.load(Ordering::Relaxed) {
+            return Err(CANCELLED.into());
+        }
+        let mut open = open.into_inner().unwrap_or_else(|e| e.into_inner());
+        open.sort_unstable();
+        // What answers on web, SSH and FTP ports.
+        let talk: Vec<(Ipv4Addr, u16)> = open
+            .iter()
+            .copied()
+            .filter(|(_, p)| probes::HTTP_PORTS.contains(p) || probes::BANNER_PORTS.contains(p))
+            .collect();
+        let details: Mutex<HashMap<(Ipv4Addr, u16), String>> = Mutex::new(HashMap::new());
+        parallel(&talk, 32, cancel, |&(ip, port)| {
+            let detail = if probes::HTTP_PORTS.contains(&port) {
+                net.tcp_exchange(ip, port, &probes::http_request(&ip.to_string()), 32 * 1024, HTTP_MS)
+                    .and_then(|r| probes::http_summary(&r))
+            } else {
+                net.tcp_exchange(ip, port, &[], 512, BANNER_MS)
+                    .and_then(|r| probes::banner_summary(port, &r))
+            };
+            if let Some(d) = detail {
+                details.lock().unwrap_or_else(|e| e.into_inner()).insert((ip, port), d);
+            }
+        });
+        if cancel.load(Ordering::Relaxed) {
+            return Err(CANCELLED.into());
+        }
+        let details = details.into_inner().unwrap_or_else(|e| e.into_inner());
+        for (ip, port) in open {
+            ports.entry(ip).or_default().push(OpenPort {
+                port,
+                service: probes::service_name(port),
+                detail: details.get(&(ip, port)).cloned(),
+            });
+        }
+    }
+
+    // 3. Names, asked from this PC's address in each device's network.
+    let mut names = Names::default();
+    if options.resolve_names && !others.is_empty() {
+        progress(Phase::Names, 0, 1);
+        let mut groups: BTreeMap<usize, Vec<Ipv4Addr>> = BTreeMap::new();
+        for l in found.values() {
+            groups.entry(l.link.unwrap_or(primary)).or_default().push(l.ip);
+        }
+        for (i, ips) in groups {
+            let Some(n) = attached.get(i) else { continue };
+            let got = net.names(n.self_ip, n.subnet, &ips, cancel);
+            names.name.extend(got.name);
+            names.hint.extend(got.hint);
+            names.all.extend(got.all);
+            names.services.extend(got.services);
+        }
+        if cancel.load(Ordering::Relaxed) {
+            return Err(CANCELLED.into());
+        }
+        progress(Phase::Names, 1, 1);
+    }
+
+    // 4. SNMP, only when the user gave a community string.
+    let community = options
+        .snmp_community
+        .as_deref()
+        .map(str::trim)
+        .filter(|c| !c.is_empty());
+    let mut snmp_info: HashMap<Ipv4Addr, SnmpInfo> = HashMap::new();
+    if let Some(community) = community {
+        let total = others.len() as u32;
+        let done = AtomicU32::new(0);
+        progress(Phase::Snmp, 0, total);
+        let got: Mutex<HashMap<Ipv4Addr, SnmpInfo>> = Mutex::new(HashMap::new());
+        let list: Vec<Live> = found.values().copied().collect();
+        parallel(&list, 32, cancel, |l| {
+            let src = attached
+                .get(l.link.unwrap_or(primary))
+                .map(|n| n.self_ip)
+                .unwrap_or(Ipv4Addr::UNSPECIFIED);
+            if let Some(info) = net.snmp(src, l.ip, community, SNMP_MS) {
+                got.lock().unwrap_or_else(|e| e.into_inner()).insert(l.ip, info);
+            }
+            progress(Phase::Snmp, done.fetch_add(1, Ordering::Relaxed) + 1, total);
+        });
+        if cancel.load(Ordering::Relaxed) {
+            return Err(CANCELLED.into());
+        }
+        snmp_info = got.into_inner().unwrap_or_else(|e| e.into_inner());
+    }
+
+    // Put it together.
+    let mut out: BTreeMap<Ipv4Addr, FoundDevice> = BTreeMap::new();
+    let make = |ip: Ipv4Addr, mac: Option<[u8; 6]>, rtt: Option<u32>, on_link: bool, is_self: bool| {
         let mac = mac.map(|m| oui::format_mac(&m)).unwrap_or_default();
         FoundDevice {
             ip: ip.to_string(),
             vendor: oui::vendor(&mac).map(str::to_string),
             random_mac: oui::is_random(&mac),
-            is_gateway: options.gateway == Some(ip) || adapter.gateway == Some(ip),
-            is_self: ip == self_ip,
+            is_gateway: gateways.contains(&ip),
+            is_self,
             rtt_ms: rtt,
             mac,
+            on_link,
+            probed: options.probe_ports && !is_self,
             ..FoundDevice::default()
         }
     };
-    for (ip, mac, rtt) in live.into_inner().unwrap_or_else(|e| e.into_inner()) {
-        devices.insert(ip, device(ip, Some(mac), rtt));
-    }
-    // Devices that answered Windows earlier but slept through the sweep.
-    for (ip, mac) in net::neighbours(&subnet, adapter.if_index) {
-        if ip != self_ip {
-            devices
-                .entry(ip)
-                .or_insert_with(|| device(ip, Some(mac), None));
+    for l in found.values() {
+        let mut d = make(l.ip, l.mac, l.rtt, l.mac.is_some() || l.link.is_some(), false);
+        d.ports = ports.remove(&l.ip).unwrap_or_default();
+        if let Some((name, source)) = names.name.get(&l.ip) {
+            d.name = Some(name.clone());
+            d.name_source = Some((*source).to_string());
         }
-    }
-    if subnet.contains(self_ip) {
-        let own_mac =
-            oui::parse_mac(&adapter.self_mac).or_else(|| oui::parse_mac(&options.self_mac));
-        devices.insert(self_ip, device(self_ip, own_mac, Some(0)));
-    }
-
-    if options.resolve_names {
-        let ips: Vec<Ipv4Addr> = devices
-            .keys()
-            .copied()
-            .filter(|ip| *ip != self_ip)
-            .collect();
-        let found = names::resolve(self_ip, subnet, &ips, cancel);
-        if cancel.load(Ordering::Relaxed) {
-            return Err(CANCELLED.into());
+        d.kind_hint = names.hint.get(&l.ip).cloned();
+        d.names = names
+            .all
+            .get(&l.ip)
+            .map(|v| v.iter().map(|(n, s)| (n.clone(), (*s).to_string())).collect())
+            .unwrap_or_default();
+        d.services = names.services.get(&l.ip).cloned().unwrap_or_default();
+        if let Some(info) = snmp_info.remove(&l.ip) {
+            d.snmp_name = info.name;
+            d.snmp_descr = info.descr;
         }
-        for (ip, d) in devices.iter_mut() {
-            if let Some((name, source)) = found.name.get(ip) {
-                d.name = Some(name.clone());
-                d.name_source = Some((*source).to_string());
-            }
-            d.kind_hint = found.hint.get(ip).cloned();
-        }
+        out.insert(l.ip, d);
     }
-    progress(total, total);
-    Ok(devices.into_values().collect())
+    for i in selves {
+        let Some(n) = attached.get(i) else { continue };
+        let own_mac = oui::parse_mac(&n.self_mac).or_else(|| {
+            (Some(n.self_ip) == options.self_ip)
+                .then(|| oui::parse_mac(&options.self_mac))
+                .flatten()
+        });
+        out.insert(n.self_ip, make(n.self_ip, own_mac, Some(0), true, true));
+    }
+    Ok(out.into_values().collect())
 }
 
 #[cfg(test)]
@@ -423,6 +681,9 @@ mod tests {
             self_mac: String::new(),
             gateway: None,
             resolve_names: false,
+            ranges: Vec::new(),
+            probe_ports: false,
+            snmp_community: None,
         };
         // Public (documentation) range.
         let err = scan(&options(net(198, 51, 100, 1, 24)), &cancel, &progress)

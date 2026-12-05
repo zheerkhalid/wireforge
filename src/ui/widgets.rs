@@ -321,7 +321,15 @@ pub fn elided(
 }
 
 /// Paints one elided line, vertically centred in `rect`. Returns whether it was cut.
+/// Kurdish, Arabic and other right-to-left text is drawn by Windows so the
+/// letters join and read in the right order.
 pub fn text_in(ui: &Ui, rect: Rect, text: &str, font: FontId, color: Color32) -> bool {
+    if super::bidi::needs_native(text) {
+        let bold = font.family == egui::FontFamily::Name("semibold".into());
+        if let Some(cut) = super::bidi::paint(ui, rect, text, font.size, bold, color, false) {
+            return cut;
+        }
+    }
     let galley = elided(ui, text, font, color, rect.width());
     let cut = galley.elided;
     ui.painter().galley(
@@ -334,6 +342,12 @@ pub fn text_in(ui: &Ui, rect: Rect, text: &str, font: FontId, color: Color32) ->
 
 /// Like [`text_in`], right-aligned.
 pub fn text_in_right(ui: &Ui, rect: Rect, text: &str, font: FontId, color: Color32) {
+    if super::bidi::needs_native(text) {
+        let bold = font.family == egui::FontFamily::Name("semibold".into());
+        if super::bidi::paint(ui, rect, text, font.size, bold, color, true).is_some() {
+            return;
+        }
+    }
     let galley = elided(ui, text, font, color, rect.width());
     ui.painter().galley(
         pos2(

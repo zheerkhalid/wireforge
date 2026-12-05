@@ -46,8 +46,22 @@ pub struct Settings {
     pub fw_alerts: bool,
     /// Ask the Wi-Fi adapter for a fresh scan every minute while the Wi-Fi page is open.
     pub wifi_auto_scan: bool,
-    /// Rescan the local network for devices every ten minutes while WireForge runs.
+    /// Rescan the local network for devices regularly while WireForge runs.
     pub devices_auto_scan: bool,
+    /// Minutes between automatic scans (5, 10, 15, 30 or 60).
+    pub devices_scan_minutes: u32,
+    /// Ask the devices found for their names.
+    pub devices_names: bool,
+    /// Check the small list of common ports on each device found.
+    pub devices_ports: bool,
+    /// Addresses to scan instead of the attached network (empty = attached network).
+    pub devices_ranges: String,
+    /// Read SNMP descriptions with the community string below.
+    pub devices_snmp: bool,
+    /// The SNMP community string, encrypted for this Windows user (DPAPI).
+    pub devices_snmp_community: String,
+    /// Tell me when a watched device goes offline or comes back.
+    pub alert_device_offline: bool,
     /// Agreed to the measurement service's data policy (asked before the first test).
     pub speed_consent: bool,
     /// The billing period (`2026-11-01`) for which the warning / exceeded
@@ -77,6 +91,13 @@ impl Default for Settings {
             fw_alerts: false,
             wifi_auto_scan: true,
             devices_auto_scan: false,
+            devices_scan_minutes: 10,
+            devices_names: true,
+            devices_ports: true,
+            devices_ranges: String::new(),
+            devices_snmp: false,
+            devices_snmp_community: String::new(),
+            alert_device_offline: true,
             speed_consent: false,
             cap_warned_period: String::new(),
             cap_exceeded_period: String::new(),
@@ -94,6 +115,10 @@ impl Settings {
         self.cap_start_day = self.cap_start_day.clamp(1, 28);
         self.cap_warn_pct = self.cap_warn_pct.clamp(10, 100);
         self.keep_days = self.keep_days.min(3660);
+        self.devices_scan_minutes = scan_minutes(self.devices_scan_minutes);
+        if self.devices_ranges.len() > 2000 {
+            self.devices_ranges = self.devices_ranges.chars().take(2000).collect();
+        }
         self
     }
 
@@ -117,6 +142,18 @@ impl Settings {
         std::fs::rename(&tmp, dir.join("settings.json"))
             .map_err(|e| format!("Could not save settings: {e}"))
     }
+}
+
+/// The choices for the time between automatic device scans.
+pub const SCAN_MINUTES: [u32; 5] = [5, 10, 15, 30, 60];
+
+/// The nearest allowed choice.
+pub fn scan_minutes(m: u32) -> u32 {
+    SCAN_MINUTES
+        .iter()
+        .copied()
+        .min_by_key(|c| c.abs_diff(m))
+        .unwrap_or(10)
 }
 
 /// `%LOCALAPPDATA%\WireForge`

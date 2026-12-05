@@ -387,6 +387,20 @@ impl App {
                     );
                     row(
                         ui,
+                        "Watched device offline",
+                        "Tell me when a device I watch stops answering, and when it comes back.",
+                        |ui| {
+                            if widgets::toggle(ui, self.settings.alert_device_offline, true)
+                                .clicked()
+                            {
+                                self.settings.alert_device_offline =
+                                    !self.settings.alert_device_offline;
+                                changed = true;
+                            }
+                        },
+                    );
+                    row(
+                        ui,
                         "New app on the internet",
                         "Ask whether to allow or block a program the first time it connects to the internet (Firewall page).",
                         |ui| {
@@ -398,8 +412,9 @@ impl App {
                     );
                     row(
                         ui,
-                        "Scan for devices every 10 minutes",
-                        "Checks your own local network in the background while WireForge runs.",
+                        "Scan for devices regularly",
+                        "Checks your own local network in the background while WireForge runs \
+                         (how often is set on the Devices page).",
                         |ui| {
                             if widgets::toggle(ui, self.settings.devices_auto_scan, true).clicked()
                             {
@@ -427,8 +442,11 @@ impl App {
                          (Measurement Lab, which publishes test results including your IP \
                          address; you are asked first), \"Show public IP address\" (ipify), and \
                          the tools you run yourself (ping, traceroute, DNS lookup, whois, port check).",
-                        "Looking for devices only ever touches your own local network. Host-name \
-                         lookups are off unless you turn them on.",
+                        "Looking for devices only ever touches private addresses on your own \
+                         network. SNMP is off unless you turn it on; its community string is \
+                         encrypted for your Windows account.",
+                        "The inventory of this PC is read from Windows when you open it and is \
+                         saved only if you export it.",
                         "Saved Wi-Fi passwords are read from Windows when you open that page and \
                          are never stored or sent anywhere by WireForge.",
                     ] {

@@ -6,7 +6,7 @@
 ; when the user agrees (one administrator prompt); see [Code].
 
 #ifndef AppVersion
-  #define AppVersion "1.1.0"
+  #define AppVersion "1.2.0"
 #endif
 ; The cargo target folder (scripts\package.ps1 passes CARGO_TARGET_DIR when it is set).
 #ifndef TargetDir

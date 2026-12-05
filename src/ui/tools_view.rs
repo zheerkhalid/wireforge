@@ -1334,6 +1334,26 @@ fn subnet_result(ui: &mut Ui, info: &SubnetInfo) {
 // --------------------------------------------------------------------------------------
 
 impl App {
+    /// Opens the Tools page on ping (`trace` false) or traceroute for `host`
+    /// and starts it (used by the Devices page).
+    pub(super) fn tools_run(&mut self, ctx: &egui::Context, trace: bool, host: &str) {
+        self.tab = super::app::Tab::Tools;
+        let t = &mut self.tools;
+        if trace {
+            t.tool = Tool::Trace;
+            t.trace.host = host.to_string();
+            if !self.demo {
+                t.trace.start(ctx);
+            }
+        } else {
+            t.tool = Tool::Ping;
+            t.ping.host = host.to_string();
+            if !self.demo {
+                t.ping.start(ctx);
+            }
+        }
+    }
+
     /// Called every frame, also while another page is shown: pick up results
     /// of background work here.
     pub(super) fn tools_poll(&mut self, ctx: &egui::Context) {

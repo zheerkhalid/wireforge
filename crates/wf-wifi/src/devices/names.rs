@@ -1,12 +1,13 @@
-//! Name lookups for the devices a sweep found: mDNS, NetBIOS, SSDP and
-//! reverse DNS, run side by side with short time limits.
+//! Name lookups for the devices a sweep found: mDNS, NetBIOS, LLMNR, SSDP,
+//! WS-Discovery and reverse DNS, run side by side with short time limits.
 //!
 //! Everything is sent from a socket bound to this PC's own address in the
 //! scanned network, to that network's hosts or to link-local multicast
-//! groups. SSDP LOCATION URLs are never fetched.
+//! groups. SSDP LOCATION URLs and WS-Discovery addresses are never fetched.
 
 use super::net;
 use super::packets::{self, RData};
+use super::wsd;
 use crate::types::Subnet;
 use std::collections::{HashMap, HashSet};
 use std::io::ErrorKind;
@@ -17,10 +18,20 @@ use std::time::{Duration, Instant};
 
 /// What the lookups found, per address.
 #[derive(Default)]
-pub(crate) struct Names {
-    /// Best name and where it came from ("mDNS", "NetBIOS", "SSDP", "DNS").
+pub struct Names {
+    /// Best name and where it came from ("mDNS", "NetBIOS", "LLMNR", "SSDP", "DNS").
     pub name: HashMap<Ipv4Addr, (String, &'static str)>,
     pub hint: HashMap<Ipv4Addr, String>,
+    /// Every name found, best first.
+    pub all: HashMap<Ipv4Addr, Vec<(String, &'static str)>>,
+    /// Announced services: mDNS service types, SSDP types, `wsd:<type>`.
+    pub services: HashMap<Ipv4Addr, Vec<String>>,
+}
+
+fn push_unique(list: &mut Vec<String>, item: String) {
+    if list.len() < 32 && !list.iter().any(|s| s.eq_ignore_ascii_case(&item)) {
+        list.push(item);
+    }
 }
 
 fn bind(self_ip: Ipv4Addr) -> Option<UdpSocket> {
@@ -257,6 +268,90 @@ fn ssdp(self_ip: Ipv4Addr, subnet: Subnet, cancel: &AtomicBool) -> SsdpResult {
     (servers, targets)
 }
 
+/// LLMNR: Windows' own link-local name service. A reverse lookup is sent
+/// to each device directly (port 5355); Windows PCs answer with their name.
+fn llmnr(self_ip: Ipv4Addr, hosts: &[Ipv4Addr], cancel: &AtomicBool) -> HashMap<Ipv4Addr, String> {
+    let mut names = HashMap::new();
+    let Some(socket) = bind(self_ip) else {
+        return names;
+    };
+    let wanted: HashSet<Ipv4Addr> = hosts.iter().copied().collect();
+    for (i, ip) in hosts.iter().enumerate() {
+        if cancel.load(Ordering::Relaxed) {
+            return names;
+        }
+        let name = packets::reverse_name(*ip);
+        let query = packets::build_query(0x4C4C_u16.wrapping_add(i as u16), &[(name.as_str(), packets::TYPE_PTR, false)]);
+        let _ = socket.send_to(&query, SocketAddrV4::new(*ip, 5355));
+        if i % 32 == 31 {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+    listen(
+        &socket,
+        Instant::now() + Duration::from_millis(1200),
+        cancel,
+        |from, p| {
+            if !wanted.contains(&from) {
+                return;
+            }
+            let Some(records) = packets::parse_response(p) else {
+                return;
+            };
+            for record in records {
+                if let RData::Ptr(target) = &record.data {
+                    if packets::ip_from_reverse_name(&record.name) == Some(from) {
+                        if let Some(name) = packets::clean_name(target.trim_end_matches('.')) {
+                            names.insert(from, name);
+                        }
+                    }
+                }
+            }
+        },
+    );
+    names
+}
+
+/// WS-Discovery: one Probe to the link-local group; printers, scanners,
+/// computers and many cameras answer with their types.
+fn ws_discovery(self_ip: Ipv4Addr, subnet: Subnet, cancel: &AtomicBool) -> HashMap<Ipv4Addr, Vec<String>> {
+    let mut types: HashMap<Ipv4Addr, Vec<String>> = HashMap::new();
+    let Some(socket) = bind(self_ip) else {
+        return types;
+    };
+    net::set_multicast_interface(&socket, self_ip);
+    let _ = socket.set_multicast_ttl_v4(1);
+    let _ = socket.set_multicast_loop_v4(false);
+    let (group, port) = wsd::GROUP;
+    let seed = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos() as u64)
+        .unwrap_or(7)
+        ^ u64::from(u32::from(self_ip));
+    let probe = wsd::build_probe(&wsd::message_id(seed));
+    let target = SocketAddrV4::new(Ipv4Addr::from(group), port);
+    let start = Instant::now();
+    let _ = socket.send_to(&probe, target);
+    let mut handle = |from: Ipv4Addr, p: &[u8]| {
+        if !subnet.contains(from) {
+            return;
+        }
+        if let Some(m) = wsd::parse_probe_matches(p) {
+            let list = types.entry(from).or_default();
+            for t in m.types {
+                if t != "Device" {
+                    push_unique(list, format!("wsd:{t}"));
+                }
+            }
+        }
+    };
+    listen(&socket, start + Duration::from_millis(500), cancel, &mut handle);
+    // WS-Discovery repeats UDP messages once, as the standard suggests.
+    let _ = socket.send_to(&probe, target);
+    listen(&socket, start + Duration::from_millis(2000), cancel, &mut handle);
+    types
+}
+
 /// Reverse DNS on worker threads that are not waited for beyond the time
 /// limit (the system resolver cannot be interrupted).
 fn dns(hosts: &[Ipv4Addr], cancel: &AtomicBool) -> HashMap<Ipv4Addr, String> {
@@ -310,7 +405,7 @@ fn dns(hosts: &[Ipv4Addr], cancel: &AtomicBool) -> HashMap<Ipv4Addr, String> {
 }
 
 /// Runs every lookup in parallel and keeps the best name per address
-/// (mDNS, then NetBIOS, then SSDP, then DNS).
+/// (mDNS, then NetBIOS, then LLMNR, then SSDP, then DNS).
 pub(crate) fn resolve(
     self_ip: Ipv4Addr,
     subnet: Subnet,
@@ -321,44 +416,133 @@ pub(crate) fn resolve(
     if hosts.is_empty() {
         return out;
     }
-    let (mdns_result, netbios_names, ssdp_result, dns_names) = std::thread::scope(|scope| {
-        let m = scope.spawn(|| mdns(self_ip, subnet, hosts, cancel));
-        let n = scope.spawn(|| netbios(self_ip, hosts, cancel));
-        let s = scope.spawn(|| ssdp(self_ip, subnet, cancel));
-        let d = dns(hosts, cancel);
-        (
-            m.join().unwrap_or_default(),
-            n.join().unwrap_or_default(),
-            s.join().unwrap_or_default(),
-            d,
-        )
-    });
+    let (mdns_result, netbios_names, llmnr_names, ssdp_result, wsd_types, dns_names) =
+        std::thread::scope(|scope| {
+            let m = scope.spawn(|| mdns(self_ip, subnet, hosts, cancel));
+            let n = scope.spawn(|| netbios(self_ip, hosts, cancel));
+            let l = scope.spawn(|| llmnr(self_ip, hosts, cancel));
+            let s = scope.spawn(|| ssdp(self_ip, subnet, cancel));
+            let w = scope.spawn(|| ws_discovery(self_ip, subnet, cancel));
+            let d = dns(hosts, cancel);
+            (
+                m.join().unwrap_or_default(),
+                n.join().unwrap_or_default(),
+                l.join().unwrap_or_default(),
+                s.join().unwrap_or_default(),
+                w.join().unwrap_or_default(),
+                d,
+            )
+        });
     let (mdns_names, mdns_services) = mdns_result;
     let (ssdp_servers, ssdp_targets) = ssdp_result;
-
-    for (ip, name) in dns_names {
-        out.name.insert(ip, (name, "DNS"));
-    }
-    for (ip, server) in &ssdp_servers {
-        if let Some(name) = packets::ssdp_name(server) {
-            out.name.insert(*ip, (name, "SSDP"));
-        }
-    }
-    for (ip, name) in netbios_names {
-        out.name.insert(ip, (name, "NetBIOS"));
-    }
-    for (ip, name) in mdns_names {
-        out.name.insert(ip, (name, "mDNS"));
-    }
+    let ssdp_names: HashMap<Ipv4Addr, String> = ssdp_servers
+        .iter()
+        .filter_map(|(ip, server)| packets::ssdp_name(server).map(|n| (*ip, n)))
+        .collect();
+    combine(
+        &mut out,
+        &[
+            ("mDNS", &mdns_names),
+            ("NetBIOS", &netbios_names),
+            ("LLMNR", &llmnr_names),
+            ("SSDP", &ssdp_names),
+            ("DNS", &dns_names),
+        ],
+    );
     for (ip, targets) in &ssdp_targets {
         if let Some(kind) = packets::ssdp_kind(targets) {
             out.hint.insert(*ip, kind);
+        }
+        let list = out.services.entry(*ip).or_default();
+        for t in targets {
+            if let Some(short) = ssdp_short_type(t) {
+                push_unique(list, short);
+            }
         }
     }
     for (ip, services) in &mdns_services {
         if let Some(kind) = packets::service_hint(services) {
             out.hint.insert(*ip, kind);
         }
+        let list = out.services.entry(*ip).or_default();
+        for s in services {
+            push_unique(list, s.clone());
+        }
     }
+    for (ip, types) in wsd_types {
+        let list = out.services.entry(ip).or_default();
+        for t in types {
+            push_unique(list, t);
+        }
+    }
+    out.services.retain(|_, v| !v.is_empty());
     out
+}
+
+/// Folds the names of each source in, best source first.
+pub(crate) fn combine(out: &mut Names, sources: &[(&'static str, &HashMap<Ipv4Addr, String>)]) {
+    for (source, names) in sources {
+        for (ip, name) in names.iter() {
+            out.name.entry(*ip).or_insert_with(|| (name.clone(), *source));
+            let all = out.all.entry(*ip).or_default();
+            if all.len() < 8 && !all.iter().any(|(n, s)| n.eq_ignore_ascii_case(name) && s == source) {
+                all.push((name.clone(), *source));
+            }
+        }
+    }
+}
+
+/// `urn:schemas-upnp-org:device:MediaRenderer:1` -> `MediaRenderer`.
+pub(crate) fn ssdp_short_type(target: &str) -> Option<String> {
+    let at = target.to_ascii_lowercase().find(":device:")?;
+    let rest = target.get(at + ":device:".len()..)?;
+    let name: String = rest
+        .split(':')
+        .next()?
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric())
+        .take(40)
+        .collect();
+    (!name.is_empty()).then_some(name)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn best_name_and_all_names() {
+        let ip = Ipv4Addr::new(192, 0, 2, 9);
+        let other = Ipv4Addr::new(192, 0, 2, 10);
+        let m: HashMap<_, _> = [(ip, "kitchen".to_string())].into_iter().collect();
+        let n: HashMap<_, _> = [(ip, "KITCHEN".to_string()), (other, "BOX".to_string())]
+            .into_iter()
+            .collect();
+        let d: HashMap<_, _> = [(other, "box.lan".to_string())].into_iter().collect();
+        let mut out = Names::default();
+        combine(&mut out, &[("mDNS", &m), ("NetBIOS", &n), ("DNS", &d)]);
+        assert_eq!(out.name.get(&ip), Some(&("kitchen".to_string(), "mDNS")));
+        assert_eq!(out.name.get(&other), Some(&("BOX".to_string(), "NetBIOS")));
+        assert_eq!(
+            out.all.get(&ip).cloned().unwrap_or_default(),
+            vec![("kitchen".to_string(), "mDNS"), ("KITCHEN".to_string(), "NetBIOS")]
+        );
+        assert_eq!(out.all.get(&other).map(Vec::len), Some(2));
+    }
+
+    #[test]
+    fn ssdp_types_are_shortened() {
+        assert_eq!(
+            ssdp_short_type("urn:schemas-upnp-org:device:MediaRenderer:1").as_deref(),
+            Some("MediaRenderer")
+        );
+        assert_eq!(
+            ssdp_short_type("urn:dial-multiscreen-org:device:dial:1").as_deref(),
+            Some("dial")
+        );
+        assert_eq!(ssdp_short_type("upnp:rootdevice"), None);
+        assert_eq!(ssdp_short_type("urn:schemas-upnp-org:service:WANIPConnection:1"), None);
+        assert_eq!(ssdp_short_type("uuid:1234"), None);
+        assert_eq!(ssdp_short_type(":device:"), None);
+    }
 }

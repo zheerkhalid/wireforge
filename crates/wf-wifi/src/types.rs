@@ -282,6 +282,78 @@ pub struct FoundDevice {
     /// The MAC is locally administered (a private / randomised address).
     pub random_mac: bool,
     pub rtt_ms: Option<u32>,
+    /// The common ports were probed in this scan (so `ports` is complete,
+    /// even when empty).
+    #[serde(default)]
+    pub probed: bool,
+    /// Open TCP ports from the small common-port list, lowest first.
+    #[serde(default)]
+    pub ports: Vec<OpenPort>,
+    /// Every name found, with where it came from: `(name, source)`.
+    #[serde(default)]
+    pub names: Vec<(String, String)>,
+    /// Services the device announced: mDNS service types, SSDP device
+    /// types, WS-Discovery types (`_ipp._tcp`, `MediaRenderer`, `wsd:Printer`).
+    #[serde(default)]
+    pub services: Vec<String>,
+    /// SNMP `sysName.0` and `sysDescr.0`, when SNMP was asked and answered.
+    #[serde(default)]
+    pub snmp_name: Option<String>,
+    #[serde(default)]
+    pub snmp_descr: Option<String>,
+    /// Found by ARP (on the same link) rather than only by ping or TCP.
+    #[serde(default)]
+    pub on_link: bool,
+}
+
+/// An open TCP port and what answered on it.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct OpenPort {
+    pub port: u16,
+    /// Short service name ("Web page", "Remote Desktop").
+    pub service: String,
+    /// A web page title, or the greeting an SSH / FTP server sent.
+    pub detail: Option<String>,
+}
+
+/// Something that happened to a device, for the history list.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum EventKind {
+    /// Seen for the first time.
+    #[default]
+    Joined,
+    /// Missed by enough scans in a row to count as gone.
+    Offline,
+    /// Back after being offline.
+    Back,
+    /// Answered at a different IP address.
+    IpChanged,
+}
+
+/// One entry of the device history.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct DeviceEvent {
+    /// Unix seconds.
+    pub at: i64,
+    pub kind: EventKind,
+    /// The device's MAC, or its IP when no MAC is known.
+    pub key: String,
+    /// The name shown at the time (label, name or vendor), may be empty.
+    pub name: String,
+    pub ip: String,
+    /// For `IpChanged`: the previous address.
+    pub old_ip: String,
+}
+
+/// One finished scan, for the "devices online" history.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ScanRecord {
+    pub at: i64,
+    pub online: u32,
+    pub total: u32,
 }
 
 /// A device remembered between scans.
@@ -307,4 +379,25 @@ pub struct KnownDevice {
     /// Seen in the most recent scan.
     pub online: bool,
     pub rtt_ms: Option<u32>,
+    /// The user's notes (free text).
+    pub notes: String,
+    /// The user's tags ("family", "work"), kept in the order given.
+    pub tags: Vec<String>,
+    /// The type the user picked (`DeviceType::code`), overriding the guess.
+    pub user_kind: Option<String>,
+    /// Tell the user when this device goes offline or comes back.
+    pub watch: bool,
+    /// Scans in a row that did not see the device.
+    pub missed: u32,
+    /// An "offline" event was recorded and no "back" event since.
+    pub gone: bool,
+    /// See `FoundDevice`: open ports, names, services and SNMP details from
+    /// the latest scan that found them.
+    pub ports: Vec<OpenPort>,
+    /// When the ports were last probed (Unix seconds, 0 = never).
+    pub ports_at: i64,
+    pub names: Vec<(String, String)>,
+    pub services: Vec<String>,
+    pub snmp_name: Option<String>,
+    pub snmp_descr: Option<String>,
 }

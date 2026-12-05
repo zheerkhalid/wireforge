@@ -95,6 +95,18 @@ fn own_checks() -> Vec<Check> {
         },
     ));
 
+    // The device scan logic over an invented address list (nothing is sent).
+    out.push((
+        "app: device ranges and types".into(),
+        (|| {
+            let ranges = wf_wifi::devices::targets::parse_ranges("192.168.77.0/24, 10.9.0.5-20")?;
+            let n = wf_wifi::devices::targets::total_addresses(&ranges);
+            if wf_wifi::devices::targets::parse_ranges("8.8.8.0/24").is_ok() {
+                return Err("a public range was accepted".to_string());
+            }
+            Ok(format!("{} invented ranges with {n} addresses; public ranges refused", ranges.len()))
+        })(),
+    ));
     out.push((
         "app: startup entry".into(),
         Ok(format!(
@@ -125,6 +137,7 @@ pub fn run() -> Vec<Check> {
         ("traffic", wf_traffic::selftest()),
         ("wifi", wf_wifi::selftest()),
         ("tools", wf_tools::selftest()),
+        ("inventory", wf_inventory::selftest(crate::sys::now_unix())),
     ] {
         for (name, result) in checks {
             out.push((format!("{prefix}: {name}"), result));

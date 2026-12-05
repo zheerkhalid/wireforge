@@ -1,9 +1,9 @@
 [workspace]
-members = [".", "crates/wf-traffic", "crates/wf-wifi", "crates/wf-tools", "crates/wf-firewall"]
+members = [".", "crates/wf-traffic", "crates/wf-wifi", "crates/wf-tools", "crates/wf-firewall", "crates/wf-inventory"]
 resolver = "2"
 
 [workspace.package]
-version = "1.1.0"
+version = "1.2.0"
 edition = "2021"
 authors = ["Zheer Khalid (https://zheer.dev)"]
 homepage = "https://zheer.dev"
@@ -38,6 +38,7 @@ wf-traffic = { path = "crates/wf-traffic" }
 wf-wifi = { path = "crates/wf-wifi" }
 wf-tools = { path = "crates/wf-tools" }
 wf-firewall = { path = "crates/wf-firewall" }
+wf-inventory = { path = "crates/wf-inventory" }
 eframe = { version = "0.31.1", default-features = false, features = ["glow", "default_fonts"] }
 image = { version = "0.25", default-features = false, features = ["png"] }
 raw-window-handle = "0.6"
@@ -50,6 +51,7 @@ rfd = { version = "0.15", default-features = false }
 version = "0.58"
 features = [
     "Win32_Foundation",
+    "Win32_Globalization",
     "Win32_Security",
     "Win32_Graphics_Gdi",
     "Win32_System_Console",

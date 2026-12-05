@@ -7,13 +7,13 @@
 ### See everything about your network, in one place.
 
 A network and Wi-Fi monitor for Windows, written in **Rust**.
-Live traffic, per-app usage, every connection, a simple app firewall, nearby Wi-Fi and channels, saved Wi-Fi passwords, the devices on your network, a speed test and nine diagnostic tools.
+Live traffic, per-app usage, every connection, a simple app firewall, nearby Wi-Fi and channels, saved Wi-Fi passwords, an inventory of the devices on your network and of this PC, a speed test and nine diagnostic tools.
 
 <p>
   <img alt="Platform" src="https://img.shields.io/badge/Windows-10%20%7C%2011-0078D6?style=for-the-badge&logo=windows11&logoColor=white" />
   <img alt="Rust" src="https://img.shields.io/badge/Rust-stable-B7410E?style=for-the-badge&logo=rust&logoColor=white" />
   <img alt="License" src="https://img.shields.io/badge/License-MIT-1E9BFF?style=for-the-badge" />
-  <img alt="EXE size" src="https://img.shields.io/badge/EXE-6.8%20MB-2F5BEA?style=for-the-badge" />
+  <img alt="EXE size" src="https://img.shields.io/badge/EXE-7.3%20MB-2F5BEA?style=for-the-badge" />
 </p>
 
 <p>
@@ -21,7 +21,7 @@ Live traffic, per-app usage, every connection, a simple app firewall, nearby Wi-
   <img alt="Local" src="https://img.shields.io/badge/data-stays%20on%20this%20PC-10C98F?style=flat-square" />
   <img alt="Setup and portable" src="https://img.shields.io/badge/setup%20%2B%20portable-no%20runtimes-10C98F?style=flat-square" />
   <img alt="No telemetry" src="https://img.shields.io/badge/telemetry-none-10C98F?style=flat-square" />
-  <img alt="Tests" src="https://img.shields.io/badge/tests-466%20passing-10C98F?style=flat-square" />
+  <img alt="Tests" src="https://img.shields.io/badge/tests-540%20passing-10C98F?style=flat-square" />
   <img alt="Made by Zheer Khalid" src="https://img.shields.io/badge/made%20by-Zheer%20Khalid-FF5A4E?style=flat-square" />
 </p>
 
@@ -98,14 +98,28 @@ Live traffic, per-app usage, every connection, a simple app firewall, nearby Wi-
 <td valign="top">
 
 ### 🖥️ Devices on your network
-- Scans your own local network and lists each device: IP, MAC, vendor, name
-- First seen and last seen; name and star the ones you know
-- Alert when a new device appears
-- Only ever scans the network you are directly connected to
+- Finds every device on your own network, or on private ranges you type (`192.168.1.0/24`, `10.0.0.20-60`): ping, ARP, a few common ports, and names from mDNS, NetBIOS, LLMNR, SSDP/UPnP, WS-Discovery and DNS
+- Per device: IP, MAC, maker, name, open services (web page title, SSH, file sharing, Remote Desktop, printing…), first and last seen, online or offline
+- Guesses what each device is (router, computer, phone, printer, TV, camera, network storage, smart home) and says why; you can correct it
+- Your own name, notes and tags for each device; Kurdish and Arabic text shown properly
+- One click to open its web page, Remote Desktop or shared folders, ping, traceroute, wake it up, or copy its details
+- A **map** grouped under the router, a **history** of who joined, left or changed address, and online counts per scan
+- Regular scans with alerts for new devices and for watched devices going offline
+- Optional read-only SNMP descriptions (community string encrypted with Windows DPAPI)
 
 </td>
 </tr>
 <tr>
+<td valign="top">
+
+### 💻 This PC
+- Computer, maker, model, serial number and firmware
+- Windows edition, version, build, install date and last start
+- Processor, memory modules, graphics, disks and drive space
+- Network adapters, installed updates and every installed program with its version
+- Read-only, kept in memory; export to CSV, HTML or JSON
+
+</td>
 <td valign="top">
 
 ### 🧰 Tools
@@ -116,6 +130,8 @@ Live traffic, per-app usage, every connection, a simple app firewall, nearby Wi-
 - Flush DNS and renew lease, each behind a confirmation
 
 </td>
+</tr>
+<tr>
 <td valign="top">
 
 ### ⚡ Speed test
@@ -123,6 +139,9 @@ Live traffic, per-app usage, every connection, a simple app firewall, nearby Wi-
 - Uses Measurement Lab's open NDT7 test
 - Asks for consent first, because M-Lab publishes test results (see [Privacy](#-privacy))
 - Export any page to CSV, HTML or JSON
+
+</td>
+<td valign="top">
 
 </td>
 </tr>
@@ -153,6 +172,14 @@ Live traffic, per-app usage, every connection, a simple app firewall, nearby Wi-
 </tr>
 <tr>
 <td width="50%" align="center"><b>Devices</b><br><img src="docs/screenshots/devices.png" alt="Devices" /></td>
+<td width="50%" align="center"><b>Device details and actions</b><br><img src="docs/screenshots/devices-details.png" alt="Device details" /></td>
+</tr>
+<tr>
+<td width="50%" align="center"><b>Network map</b><br><img src="docs/screenshots/devices-map.png" alt="Network map" /></td>
+<td width="50%" align="center"><b>Device history</b><br><img src="docs/screenshots/devices-history.png" alt="Device history" /></td>
+</tr>
+<tr>
+<td width="50%" align="center"><b>This PC</b><br><img src="docs/screenshots/devices-thispc.png" alt="This PC inventory" /></td>
 <td width="50%" align="center"><b>Speed test</b><br><img src="docs/screenshots/speed.png" alt="Speed test" /></td>
 </tr>
 <tr>
@@ -175,7 +202,7 @@ Get it from the [**latest release**](https://github.com/zheerkhalid/wireforge/re
 |---|---|
 | `WireForge-Setup.exe` | Per-user installer with shortcuts and an uninstaller |
 | `WireForge-x.y.z-portable-x64.zip` | Portable: unzip and run |
-| `WireForge.exe` | The bare 6.8 MB EXE |
+| `WireForge.exe` | The bare 7.3 MB EXE |
 
 WireForge runs without administrator rights. **Restart as administrator** unlocks per-app byte counts and details of every process. Firewall changes ask for administrator permission one change at a time (the window itself stays a normal app).
 
@@ -188,6 +215,7 @@ Everything WireForge collects stays on your PC. It makes a network request only 
 | Speed test | [Measurement Lab](https://www.measurementlab.net/) NDT7 | Test traffic. **M-Lab publishes results, including your IP address, as open data.** WireForge asks for consent before the first test |
 | Show public IP | ipify | A request that reveals your public IP address to that service |
 | Ping, traceroute, DNS, whois, port check | The host you name | The request itself |
+| Device scan | Private addresses on your own network only | ARP, ping, name queries, a short list of 22 common ports, and SNMP reads only if you turn SNMP on |
 
 Saved Wi-Fi passwords are read from Windows on this PC and never leave it. WireForge never changes or deletes saved networks. The firewall feature sends nothing anywhere: it reads the local connection table and writes Windows Defender Firewall rules on this PC. See [`PRIVACY.txt`](PRIVACY.txt).
 
@@ -200,6 +228,8 @@ Use the device scan and port check only on networks and equipment that are yours
 - Per-app totals are slightly below adapter totals, because they count payload bytes only.
 - The tray tooltip and floating meter show live rates; the tray icon itself does not change.
 - Connections are labelled This PC, Local network or Internet; there is no country lookup.
+- **Device scan:** at most 1,024 private addresses per scan. Devices behind another router are found by ping and a few ports, without MAC addresses or makers. Phones often use a private (random) MAC address, so their maker cannot be shown. Types are a guess from names, announced services and open ports; you can change them. Port checks only try 22 well-known ports and only read a web page title or a server greeting; nothing is logged in to.
+- **This PC only:** the inventory reads this PC. Reading other computers (remote WMI) was left out on purpose: it needs administrator accounts on those PCs, firewall exceptions and DCOM settings, and stored credentials. Installed programs come from the registry (not the slow `Win32_Product` query); the update list shows hotfixes Windows records, not feature updates or Store apps.
 - No kernel driver is installed. Blocking is done by Windows Defender Firewall through ordinary rules in the group **WireForge** (for example `WireForge: block example.exe (outgoing) #1a2b3c4d`), visible in `wf.msc`. Nothing shapes or throttles traffic.
 
 ### 🛡️ How the firewall works (and what was tested)
@@ -227,6 +257,7 @@ cargo test --workspace
 | Command | What it does |
 |---|---|
 | `WireForge.exe --demo` | Invented networks, devices and traffic |
+| `cargo run -p wf-wifi --example devscan` | One light scan of your own network, printing counts only |
 | `WireForge.exe --selftest` | Run each collector once and print only success and counts |
 | `WireForge.exe --screenshot out.png` | Render the window to a PNG and exit |
 
@@ -250,7 +281,8 @@ Changes need an administrator terminal (the window asks for permission by itself
 crates/
   wf-firewall  app firewall on Windows Defender Firewall: rules, plans, journal, alerts
   wf-traffic   adapters, connections, per-app usage
-  wf-wifi      Wi-Fi scan, saved profiles, device discovery, vendor table
+  wf-wifi      Wi-Fi scan, saved profiles, device discovery and probes, vendor table
+  wf-inventory this PC: hardware, Windows, drives, updates, programs (WMI, registry)
   wf-tools     ping, traceroute, DNS, ports, whois, speed test
 src/           the egui interface, charts, tray, export
 ```

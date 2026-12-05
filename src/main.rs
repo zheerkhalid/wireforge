@@ -13,7 +13,9 @@ const USAGE: &str = "WireForge
         [--view <name>] [--light]
         views: overview, overview-ip, apps, apps-details, usage, connections,
                wifi, wifi-channels, wifi-signal, saved, saved-qr, saved-export, devices,
-               devices-scan, tools-ping, tools-trace, tools-dns, tools-ports, tools-wol,
+               devices-scan, devices-details, devices-options, devices-map,
+               devices-history, devices-thispc, tools-ping, tools-trace, tools-dns,
+               tools-ports, tools-wol,
                tools-whois, tools-subnet, tools-report, tools-actions, speed, speed-running,
                speed-consent, settings, about
         (the view can also be set with the WIREFORGE_VIEW environment variable)

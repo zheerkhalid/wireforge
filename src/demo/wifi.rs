@@ -2,7 +2,8 @@
 //!
 //! Everything here is made up: network names, addresses, vendors, passwords.
 
-use wf_wifi::{channels, Band, Bss, KeyState, KnownDevice, SavedProfile};
+use wf_wifi::devices::DeviceBook;
+use wf_wifi::{channels, Band, Bss, DeviceEvent, EventKind, KeyState, KnownDevice, OpenPort, SavedProfile, ScanRecord};
 
 /// The network the demo PC is attached to.
 pub const SUBNET: &str = "192.168.50.0/24";
@@ -406,6 +407,7 @@ fn device(
         random_mac: matches!(second, b'2' | b'6' | b'A' | b'E'),
         online: last_ago == SCAN_AGO,
         rtt_ms: (last_ago == SCAN_AGO).then_some(2 + u32::from(ip) % 9),
+        ..Default::default()
     }
 }
 
@@ -566,5 +568,194 @@ pub fn devices(now: i64) -> Vec<KnownDevice> {
     ];
     list[0].is_gateway = true;
     list[1].is_self = true;
+    list.push(device(
+        70,
+        "9C:8E:CD:2A:71:B4",
+        "",
+        Some("porch-cam"),
+        Some("mDNS"),
+        Some("Larkspur Vision"),
+        None,
+        true,
+        50 * DAY,
+        s,
+        now,
+    ));
+    list.push(device(
+        72,
+        "24:0A:C4:5D:18:E2",
+        "",
+        Some("plug-desk-lamp"),
+        Some("mDNS"),
+        Some("Espressif"),
+        Some("_hap._tcp"),
+        true,
+        20 * DAY,
+        s,
+        now,
+    ));
+    // Arabic: "office printer".
+    list.push(device(
+        47,
+        "00:26:AB:91:3C:5E",
+        "طابعة المكتب",
+        Some("OFFICE-MFP"),
+        Some("NetBIOS"),
+        Some("Tallgrass Peripherals"),
+        Some("printer"),
+        true,
+        70 * DAY,
+        6 * DAY,
+        now,
+    ));
+    enrich(&mut list, now);
     list
 }
+
+fn port(port: u16, detail: Option<&str>) -> OpenPort {
+    OpenPort {
+        port,
+        service: wf_wifi::devices::probes::service_name(port),
+        detail: detail.map(str::to_string),
+    }
+}
+
+/// Ports, names, services, notes and tags for the invented devices.
+fn enrich(list: &mut [KnownDevice], now: i64) {
+    for d in list.iter_mut() {
+        if d.online && !d.is_self {
+            d.ports_at = now - SCAN_AGO;
+        }
+        if let Some(n) = &d.name {
+            d.names = vec![(n.clone(), d.name_source.clone().unwrap_or_default())];
+        }
+        match d.last_ip.rsplit('.').next().unwrap_or("") {
+            "1" => {
+                d.ports = vec![port(53, None), port(80, Some("Orbitlink Home Router")), port(443, None)];
+                d.services = vec!["InternetGatewayDevice".into(), "_http._tcp".into()];
+                d.names.push(("router.lan".into(), "DNS".into()));
+                d.watch = true;
+                d.tags = vec!["network".into()];
+            }
+            "40" => {
+                // Kurdish (Sorani): "living-room TV".
+                d.label = "تەلەفزیۆنی ژووری دانیشتن".into();
+                d.ports = vec![port(8008, None), port(8009, None)];
+                d.services = vec!["MediaRenderer".into(), "_googlecast._tcp".into()];
+                d.tags = vec!["family".into()];
+            }
+            "41" => {
+                d.ports = vec![
+                    port(80, Some("Tallgrass LX-400 Printer")),
+                    port(443, None),
+                    port(631, None),
+                    port(9100, None),
+                ];
+                d.services = vec!["_ipp._tcp".into(), "wsd:PrintDeviceType".into(), "wsd:ScanDeviceType".into()];
+                d.snmp_name = Some("LX400-HALL".into());
+                d.snmp_descr = Some("Tallgrass LX-400 colour laser, firmware 4.12".into());
+                d.notes = "Toner and paper are in the hallway cupboard.".into();
+                d.tags = vec!["office".into()];
+                d.watch = true;
+            }
+            "45" => {
+                d.ports = vec![port(8009, None)];
+                d.services = vec!["_spotify-connect._tcp".into(), "_googlecast._tcp".into()];
+                d.tags = vec!["family".into()];
+            }
+            "52" => {
+                d.ports = vec![port(445, None), port(3389, None)];
+                d.names.push(("alex-laptop.lan".into(), "DNS".into()));
+                d.tags = vec!["work".into()];
+                d.notes = "Alex's work laptop. Remote Desktop is on for the help desk.".into();
+            }
+            "61" => {
+                d.ports = vec![
+                    port(22, Some("SSH-2.0-OpenSSH_9.6")),
+                    port(139, None),
+                    port(445, None),
+                    port(5000, Some("Northwind StorageBox")),
+                    port(5001, None),
+                ];
+                d.services = vec!["_smb._tcp".into(), "_afpovertcp._tcp".into()];
+                d.snmp_name = Some("attic-storage".into());
+                d.snmp_descr = Some("Linux attic-storage 5.10 x86_64 (Northwind StorageBox 7)".into());
+                d.watch = true;
+                d.tags = vec!["backups".into()];
+                d.notes = "Backups of both laptops run here every night at 02:00.".into();
+            }
+            "70" => {
+                d.ports = vec![port(80, Some("Larkspur Camera")), port(554, None)];
+                d.services = vec!["wsd:NetworkVideoTransmitter".into()];
+                d.tags = vec!["outside".into()];
+            }
+            "72" => {
+                d.ports = vec![port(80, None), port(1883, None)];
+                d.services = vec!["_hap._tcp".into()];
+                // Kurdish: "the lamp on the desk".
+                d.notes = "چرای سەر مێزی نووسین".into();
+            }
+            "31" => {
+                d.ports = vec![port(62078, None)];
+                d.watch = true;
+            }
+            _ => {}
+        }
+    }
+}
+
+/// The device whose details the `devices-details` screenshot shows.
+pub const DETAIL_DEVICE: &str = "74:AC:B9:13:5F:C8";
+
+/// The demo devices with two days of invented scans and a few weeks of history.
+pub fn device_book(now: i64) -> DeviceBook {
+    const DAY: i64 = 86_400;
+    let devices = devices(now);
+    let name = |ip: u8| {
+        devices
+            .iter()
+            .find(|d| d.last_ip == format!("192.168.50.{ip}"))
+            .map(|d| (d.mac.clone(), d.name.clone().unwrap_or_default()))
+            .unwrap_or_default()
+    };
+    let event = |ago: i64, kind: EventKind, ip: u8, old_ip: Option<u8>| {
+        let (key, n) = name(ip);
+        DeviceEvent {
+            at: now - ago,
+            kind,
+            key,
+            name: n,
+            ip: format!("192.168.50.{ip}"),
+            old_ip: old_ip.map(|o| format!("192.168.50.{o}")).unwrap_or_default(),
+        }
+    };
+    let events = vec![
+        event(50 * DAY, EventKind::Joined, 70, None),
+        event(30 * DAY, EventKind::Joined, 88, None),
+        event(20 * DAY, EventKind::Joined, 72, None),
+        event(12 * DAY, EventKind::Joined, 60, None),
+        event(9 * DAY, EventKind::IpChanged, 31, Some(29)),
+        event(6 * DAY - 1200, EventKind::Offline, 47, None),
+        event(3 * DAY, EventKind::Joined, 32, None),
+        event(2 * DAY + 2 * 3600, EventKind::Offline, 52, None),
+        event(26 * 3600, EventKind::Offline, 61, None),
+        event(25 * 3600, EventKind::Back, 61, None),
+        event(SCAN_AGO, EventKind::Joined, 77, None),
+    ];
+    // A scan every hour for the last two days.
+    let scans = (0..48)
+        .rev()
+        .map(|h| {
+            let at = now - SCAN_AGO - h * 3600;
+            let hour = ((at / 3600) % 24) as u32;
+            let online = match hour {
+                0..=6 => 8,
+                7..=8 | 22..=23 => 11,
+                _ => 12 + (at / 3600 % 3) as u32,
+            };
+            ScanRecord { at, online, total: 15 }
+        })
+        .collect();
+    DeviceBook { devices, events, scans }
+}
+

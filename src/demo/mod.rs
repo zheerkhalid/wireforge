@@ -2,6 +2,7 @@
 //! network. Screenshots are made from it.
 
 pub mod firewall;
+pub mod inventory;
 pub mod tools;
 pub mod wifi;
 
