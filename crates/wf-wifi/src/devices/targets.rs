@@ -95,7 +95,7 @@ fn parse_one(item: &str) -> Result<Range, String> {
 pub fn parse_ranges(text: &str) -> Result<Vec<Range>, String> {
     let mut out: Vec<Range> = Vec::new();
     for item in text
-        .split(|c: char| c == ',' || c == ';' || c == '\n' || c == '\r')
+        .split([',', ';', '\n', '\r'])
         .map(str::trim)
         .filter(|s| !s.is_empty())
     {

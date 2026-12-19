@@ -107,21 +107,21 @@ impl DevicesPage {
                                 acts.push(Act::Web(url));
                             }
                         }
-                        if has_port(&d, &[3389]) && !d.is_self {
-                            if widgets::ghost_button(ui, &Icon::PC.with("Remote Desktop"))
+                        if has_port(&d, &[3389])
+                            && !d.is_self
+                            && widgets::ghost_button(ui, &Icon::PC.with("Remote Desktop"))
                                 .on_hover_text("Open Remote Desktop Connection to this computer")
                                 .clicked()
-                            {
-                                acts.push(Act::Rdp);
-                            }
+                        {
+                            acts.push(Act::Rdp);
                         }
-                        if has_port(&d, &[445, 139]) && !d.is_self {
-                            if widgets::ghost_button(ui, &Icon::FOLDER.with("Shared folders"))
+                        if has_port(&d, &[445, 139])
+                            && !d.is_self
+                            && widgets::ghost_button(ui, &Icon::FOLDER.with("Shared folders"))
                                 .on_hover_text("Show this device's shared folders in File Explorer")
                                 .clicked()
-                            {
-                                acts.push(Act::Share);
-                            }
+                        {
+                            acts.push(Act::Share);
                         }
                         if widgets::ghost_button(ui, "Ping").on_hover_text("Open Tools and ping this device").clicked() {
                             acts.push(Act::Ping);

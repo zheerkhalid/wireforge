@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.2.2
+
+### Changed
+- Updated dependencies: security fixes (serde_json, url) and replacements for yanked crates (serde, serde_derive, serde_core, pin-project-lite, owned_ttf_parser). No change in how the app works.
+
 ## 1.2.1
 
 ### Fixed

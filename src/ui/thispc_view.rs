@@ -504,6 +504,6 @@ mod tests {
             assert!(t.rows.iter().all(|r| r.len() == t.columns.len()), "{}", t.title);
         }
         assert!(tables[7].rows.len() >= 10, "programs");
-        assert!(tables[5].rows.len() >= 1, "adapters");
+        assert!(!tables[5].rows.is_empty(), "adapters");
     }
 }
