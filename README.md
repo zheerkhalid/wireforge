@@ -13,7 +13,7 @@ Live traffic, per-app usage, every connection, a simple app firewall, nearby Wi-
   <img alt="Platform" src="https://img.shields.io/badge/Windows-10%20%7C%2011-0078D6?style=for-the-badge&logo=windows11&logoColor=white" />
   <img alt="Rust" src="https://img.shields.io/badge/Rust-stable-B7410E?style=for-the-badge&logo=rust&logoColor=white" />
   <img alt="License" src="https://img.shields.io/badge/License-MIT-1E9BFF?style=for-the-badge" />
-  <img alt="EXE size" src="https://img.shields.io/badge/EXE-7.3%20MB-2F5BEA?style=for-the-badge" />
+  <img alt="EXE size" src="https://img.shields.io/badge/EXE-7.4%20MB-2F5BEA?style=for-the-badge" />
 </p>
 
 <p>
@@ -202,7 +202,7 @@ Get it from the [**latest release**](https://github.com/zheerkhalid/wireforge/re
 |---|---|
 | `WireForge-Setup.exe` | Per-user installer with shortcuts and an uninstaller |
 | `WireForge-x.y.z-portable-x64.zip` | Portable: unzip and run |
-| `WireForge.exe` | The bare 7.3 MB EXE |
+| `WireForge.exe` | The bare 7.4 MB EXE |
 
 WireForge runs without administrator rights. **Restart as administrator** unlocks per-app byte counts and details of every process. Firewall changes ask for administrator permission one change at a time (the window itself stays a normal app).
 
