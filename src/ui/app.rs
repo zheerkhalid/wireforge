@@ -171,6 +171,7 @@ pub fn run(options: Options, icon: egui::IconData) -> eframe::Result<()> {
         .with_min_inner_size([1040.0, 660.0])
         // Started by the startup entry: stay out of sight until the tray icon is used.
         .with_visible(!starts_hidden(&options))
+        .with_active(!starts_hidden(&options))
         .with_icon(icon.clone());
     let native = eframe::NativeOptions {
         viewport,
@@ -210,6 +211,11 @@ impl App {
             PathBuf::from("C:\\Users\\Alex\\AppData\\Local\\WireForge")
         } else {
             settings::data_dir()
+        };
+        let notes = if demo {
+            Vec::new()
+        } else {
+            crate::rescue::check(&data_dir)
         };
         let mut settings = if demo {
             Settings::default()
@@ -363,6 +369,15 @@ impl App {
             settings,
         };
         app.apply_view(&view);
+        for note in notes {
+            app.toast(note, true);
+        }
+        if app.sys.is_some() {
+            crate::single::on_show(&app.data_dir, move || sys::show_and_focus(main_window));
+        }
+        if app.hide_frames > 0 {
+            sys::cloak(main_window, true);
+        }
         app
     }
 
@@ -707,6 +722,9 @@ impl App {
         if self.hide_frames > 0 {
             self.hide_frames -= 1;
             sys::hide_window(self.main_window);
+            if self.hide_frames == 0 {
+                sys::cloak(self.main_window, false);
+            }
         }
         if ctx.input(|i| i.viewport().close_requested())
             && !self.exiting
@@ -717,6 +735,8 @@ impl App {
         {
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
             sys::hide_window(self.main_window);
+            // Nobody should find passwords in clear text when it opens again.
+            self.saved.conceal();
         }
     }
 

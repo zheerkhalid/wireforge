@@ -87,11 +87,14 @@ fn shell_execute(verb: &str, file: &str, params: &str) -> Result<(), String> {
     }
 }
 
+/// Tells a new copy to wait until the one that started it has closed.
+pub const WAIT_FLAG: &str = "--wait";
+
 /// Starts a second, elevated copy of the program (UAC prompt). The caller
 /// closes this one when it worked.
 pub fn restart_as_admin() -> Result<(), String> {
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
-    shell_execute("runas", &exe.to_string_lossy(), "")
+    shell_execute("runas", &exe.to_string_lossy(), WAIT_FLAG)
 }
 
 /// Starts a program with administrator rights (UAC prompt), waits for it
@@ -388,7 +391,9 @@ struct State {
     tray: bool,
     meter: isize,
     last: MeterFeed,
-    pending_note: Option<(String, String)>,
+    notes: Vec<(String, String)>,
+    /// Sent by Windows when the taskbar was started again.
+    taskbar_created: u32,
 }
 
 static STATE: Mutex<Option<State>> = Mutex::new(None);
@@ -637,6 +642,64 @@ unsafe extern "system" fn meter_proc(
     }
 }
 
+/// Windows sends no paint messages to a hidden window, and the user interface
+/// only runs when it gets one. Alerts, regular scans and incoming results are
+/// handled there, so while WireForge sits in the notification area it gets a
+/// paint message from here every second.
+pub fn run_while_hidden(raw: isize) {
+    if raw == 0 {
+        return;
+    }
+    // SAFETY: posting to a window of this process; a stale handle just fails.
+    unsafe {
+        if !IsWindowVisible(hwnd(raw)).as_bool() {
+            let _ = PostMessageW(hwnd(raw), WM_PAINT, WPARAM(0), LPARAM(0));
+        }
+    }
+}
+
+fn wake_hidden() {
+    let main = STATE
+        .lock()
+        .ok()
+        .and_then(|g| g.as_ref().map(|s| s.main_window))
+        .unwrap_or(0);
+    run_while_hidden(main);
+}
+
+/// Keeps a window off the screen even while Windows calls it visible
+/// (starting hidden: the toolkit shows the window once after its first frame).
+pub fn cloak(raw: isize, on: bool) {
+    use windows::Win32::Graphics::Dwm::{DwmSetWindowAttribute, DWMWA_CLOAK};
+    if raw == 0 {
+        return;
+    }
+    let value = i32::from(on);
+    // SAFETY: a BOOL-sized value that outlives the call.
+    unsafe {
+        let _ = DwmSetWindowAttribute(
+            hwnd(raw),
+            DWMWA_CLOAK,
+            &value as *const i32 as *const c_void,
+            std::mem::size_of::<i32>() as u32,
+        );
+    }
+}
+
+/// A plain message box (used before there is a window).
+pub fn message(text: &str) {
+    let text = wide(text);
+    // SAFETY: NUL-terminated strings that outlive the call.
+    unsafe {
+        MessageBoxW(
+            HWND::default(),
+            PCWSTR(text.as_ptr()),
+            w!("WireForge"),
+            MB_OK | MB_ICONINFORMATION,
+        );
+    }
+}
+
 unsafe fn tick(window: HWND) {
     // Take the feed closure's result without holding the lock while it runs.
     let feed = {
@@ -656,7 +719,11 @@ unsafe fn tick(window: HWND) {
     if tray {
         let mut data = tray_data(window, &tray_tip(&feed));
         data.uFlags = NIF_TIP;
-        let _ = Shell_NotifyIconW(NIM_MODIFY, &data);
+        if !Shell_NotifyIconW(NIM_MODIFY, &data).as_bool() {
+            // No icon: the taskbar was not ready yet at sign-in.
+            let data = tray_data(window, &tray_tip(&feed));
+            let _ = Shell_NotifyIconW(NIM_ADD, &data);
+        }
     }
     if meter != 0 && IsWindowVisible(hwnd(meter)).as_bool() {
         let _ = InvalidateRect(hwnd(meter), None, false);
@@ -679,6 +746,7 @@ unsafe extern "system" fn wnd_proc(
             LRESULT(0)
         }
         WM_TIMER => {
+            wake_hidden();
             tick(window);
             LRESULT(0)
         }
@@ -695,16 +763,15 @@ unsafe extern "system" fn wnd_proc(
             LRESULT(0)
         }
         WM_NOTIFY_USER => {
-            let note = STATE
+            let (notes, tray) = STATE
                 .lock()
                 .ok()
-                .and_then(|mut g| g.as_mut().and_then(|s| s.pending_note.take()));
-            let tray = STATE
-                .lock()
-                .ok()
-                .and_then(|g| g.as_ref().map(|s| s.tray))
-                .unwrap_or(false);
-            if let (Some((title, text)), true) = (note, tray) {
+                .and_then(|mut g| {
+                    g.as_mut()
+                        .map(|s| (std::mem::take(&mut s.notes), s.tray))
+                })
+                .unwrap_or_default();
+            for (title, text) in notes.into_iter().filter(|_| tray) {
                 let mut data = tray_data(window, "WireForge");
                 data.uFlags = NIF_INFO;
                 data.dwInfoFlags = NIIF_INFO;
@@ -732,7 +799,19 @@ unsafe extern "system" fn wnd_proc(
             PostQuitMessage(0);
             LRESULT(0)
         }
-        _ => DefWindowProcW(window, msg, wparam, lparam),
+        _ => {
+            // Explorer was restarted: the icon is gone and must be added again.
+            let icon = STATE.lock().ok().and_then(|g| {
+                g.as_ref()
+                    .filter(|s| s.tray && s.taskbar_created != 0 && s.taskbar_created == msg)
+                    .map(|s| tray_tip(&s.last))
+            });
+            if let Some(tip) = icon {
+                let _ = Shell_NotifyIconW(NIM_ADD, &tray_data(window, &tip));
+                return LRESULT(0);
+            }
+            DefWindowProcW(window, msg, wparam, lparam)
+        }
     }
 }
 
@@ -760,7 +839,9 @@ impl SysWindow {
                 tray: false,
                 meter: 0,
                 last: MeterFeed::default(),
-                pending_note: None,
+                notes: Vec::new(),
+                // SAFETY: a NUL-terminated literal.
+                taskbar_created: unsafe { RegisterWindowMessageW(w!("TaskbarCreated")) },
             });
         }
         let (ready_tx, ready_rx) = std::sync::mpsc::channel::<isize>();
@@ -876,7 +957,9 @@ impl SysWindow {
     pub fn notify(&self, title: &str, text: &str) {
         if let Ok(mut g) = STATE.lock() {
             if let Some(s) = g.as_mut() {
-                s.pending_note = Some((title.to_string(), text.to_string()));
+                if s.notes.len() < 8 {
+                    s.notes.push((title.to_string(), text.to_string()));
+                }
             }
         }
         self.post(WM_NOTIFY_USER, 0, 0);

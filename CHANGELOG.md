@@ -1,5 +1,21 @@
 # Changelog
 
+## 1.2.3
+
+### Fixed
+- **Alerts and regular scans work while WireForge sits in the notification area.** With the window hidden (closed to the notification area, or started with Windows) nothing but the traffic counting ran: no new-app questions, no data allowance notices, no regular device scans and no alerts for watched devices until the window was opened again.
+- Starting WireForge a second time (for example while it was hidden) ran two copies that overwrote each other's usage history, settings and device names. The second start now shows the window that is already there.
+- A damaged settings, device, usage, speed-test or known-programs file was silently replaced by an empty one at the next save. It is kept as `.damaged` now, and WireForge says so.
+- A new-app question that was not answered before WireForge closed was never asked again.
+- A name, note or tag typed for a device was lost when another device or page was clicked, or the program was closed, before leaving the field.
+- "Keep usage history for" applied the old choice until the next start, so days could be deleted after choosing "Forever".
+- The icon in the notification area comes back after Windows Explorer restarts, and when it could not be added right at sign-in.
+- When several notifications arrived at once, only the last one was shown.
+- Revealed Wi-Fi passwords are hidden again when the window is closed to the notification area.
+- "Renew lease" asked for no new address when giving up the old one reported an error, for example because one adapter had no cable. That could leave the PC without a connection.
+- "End process" checks that the process ID still belongs to the program you were shown.
+- WireForge says so when a firewall change made as administrator could not be written to the journal (which Undo needs).
+
 ## 1.2.2
 
 ### Changed

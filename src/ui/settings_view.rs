@@ -262,6 +262,9 @@ impl App {
                                             .clicked()
                                         {
                                             self.settings.keep_days = days;
+                                            if let Some(m) = &self.monitor {
+                                                m.set_keep_days(days);
+                                            }
                                             changed = true;
                                         }
                                     }

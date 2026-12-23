@@ -8,8 +8,10 @@ pub mod export;
 pub mod firewall;
 pub mod fmt;
 pub mod report;
+pub mod rescue;
 pub mod selftest;
 pub mod settings;
+pub mod single;
 pub mod sys;
 pub mod ui;
 

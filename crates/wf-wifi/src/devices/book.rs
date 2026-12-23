@@ -102,8 +102,9 @@ impl DeviceBook {
             return DeviceBook::default();
         };
         match serde_json::from_slice::<BookFile>(&bytes) {
-            // A file from a newer version of the program is left alone
-            // (reading it could silently drop what this version does not know).
+            // A file from a newer version of the program is not read (that
+            // could silently drop what this version does not know); the
+            // program puts it aside first, see `readable`.
             Ok(file) if file.version <= VERSION => DeviceBook {
                 devices: file.devices,
                 events: file.events,
@@ -111,6 +112,11 @@ impl DeviceBook {
             },
             _ => DeviceBook::default(),
         }
+    }
+
+    /// Whether [`DeviceBook::load`] understands this file.
+    pub fn readable(bytes: &[u8]) -> bool {
+        serde_json::from_slice::<BookFile>(bytes).is_ok_and(|f| f.version <= VERSION)
     }
 
     /// Writes the book as JSON: first to a temporary file next to `path`,

@@ -133,6 +133,9 @@ impl FirewallPage {
         } else {
             page.known = KnownApps::load(data_dir);
             page.journal = journal::load(data_dir);
+            // Questions not answered before the last exit are asked again;
+            // a program is only ever new once.
+            page.alerts = page.known.pending().into_iter().cloned().collect();
         }
         page
     }
@@ -1621,6 +1624,9 @@ impl App {
 
     /// The new-app question, at the top right of the window.
     pub(super) fn fw_alerts_ui(&mut self, ctx: &egui::Context) {
+        if !self.settings.fw_alerts && !self.demo {
+            return;
+        }
         let Some(a) = self.fw.alerts.first().cloned() else {
             return;
         };
@@ -1723,5 +1729,24 @@ impl App {
         } else if later {
             self.fw.alerts.remove(0);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn unanswered_questions_are_asked_again_after_a_restart() {
+        let dir = std::env::temp_dir().join(format!("wf-pending-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let mut known = KnownApps::default();
+        known.set("C:\\Apps\\old.exe", Decision::Seen, 1);
+        known.set("C:\\Apps\\new.exe", Decision::Pending, 2);
+        known.save(&dir).unwrap();
+        let page = FirewallPage::new(false, "", &dir, 3);
+        let asked: Vec<&str> = page.alerts.iter().map(|a| a.path.as_str()).collect();
+        assert_eq!(asked, ["C:\\Apps\\new.exe"]);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

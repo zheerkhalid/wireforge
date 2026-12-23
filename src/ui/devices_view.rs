@@ -583,6 +583,8 @@ pub struct DevicesPage {
     /// The device whose details are shown.
     pub(super) selected: Option<String>,
     pub(super) edits: Edits,
+    /// The book changed in a place that cannot report a failed save.
+    unsaved: bool,
     /// The scan options are unfolded.
     options_open: bool,
     /// The ranges and community being typed (saved when valid).
@@ -656,8 +658,32 @@ impl DevicesPage {
         }
     }
 
+    /// Takes over what was typed in the details panel. The fields do this when
+    /// they lose the focus, but they no longer exist when another device,
+    /// another page or the end of the program comes first. True when something changed.
+    pub(super) fn commit_edits(&mut self) -> bool {
+        let edits = std::mem::take(&mut self.edits);
+        let Some(d) = self.book.get(&edits.key) else {
+            return false;
+        };
+        let label = edits.label.trim() != d.label;
+        let notes = edits.notes.trim_end() != d.notes;
+        let tags = devices::parse_tags(&edits.tags) != d.tags;
+        if label {
+            self.book.set_label(&edits.key, &edits.label);
+        }
+        if notes {
+            self.book.set_notes(&edits.key, &edits.notes);
+        }
+        if tags {
+            self.book.set_tags(&edits.key, &edits.tags);
+        }
+        label || notes || tags
+    }
+
     /// Shows the details of a device and loads its texts for editing.
     pub(super) fn select(&mut self, key: &str) {
+        self.unsaved |= self.commit_edits();
         let Some(d) = self.book.get(key) else {
             self.selected = None;
             return;
@@ -770,6 +796,15 @@ impl DevicesPage {
                 }
             }
         }
+        let editing = app.tab == super::app::Tab::Devices
+            && self.view != DevView::ThisPc
+            && self.selected.as_deref() == Some(self.edits.key.as_str());
+        if !editing && !self.edits.key.is_empty() {
+            self.unsaved |= self.commit_edits();
+        }
+        if std::mem::take(&mut self.unsaved) {
+            self.save(app);
+        }
         if self.demo {
             return;
         }
@@ -856,6 +891,7 @@ impl App {
         if let Some(s) = &self.devices.scan {
             s.cancel.store(true, Ordering::SeqCst);
         }
+        self.devices.commit_edits();
         if !self.demo && !self.devices.book.devices.is_empty() {
             let _ = self.devices.book.save(&self.devices.path);
         }
@@ -1713,6 +1749,33 @@ mod tests {
             online: true,
             ..Default::default()
         }
+    }
+
+    #[test]
+    fn typed_names_and_notes_survive_a_click_elsewhere() {
+        const A: &str = "00:00:5E:00:53:0A";
+        const B: &str = "00:00:5E:00:53:0B";
+        let mut page = DevicesPage::default();
+        page.book.devices = vec![dev("192.0.2.1", A), dev("192.0.2.2", B)];
+        page.select(A);
+        assert!(!page.unsaved, "nothing was typed");
+        page.edits.label = "Printer ".into();
+        page.edits.notes = "Upstairs\n".into();
+        page.edits.tags = "work, Work, home".into();
+        // The user clicks another device while the field still has the focus.
+        page.select(B);
+        assert!(page.unsaved);
+        let a = page.book.get(A).unwrap();
+        assert_eq!((a.label.as_str(), a.notes.as_str()), ("Printer", "Upstairs"));
+        assert_eq!(a.tags, ["work", "home"]);
+        assert_eq!(page.book.get(B).unwrap().label, "");
+        assert!(!page.commit_edits());
+        // A device that was forgotten in the meantime is not brought back.
+        page.select(A);
+        page.edits.label = "Ghost".into();
+        page.book.forget(A);
+        assert!(!page.commit_edits());
+        assert_eq!(page.book.devices.len(), 1);
     }
 
     fn q(filter: DevFilter) -> ListQuery {

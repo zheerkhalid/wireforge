@@ -278,12 +278,13 @@ impl App {
                 self.conns.hosts.insert(ip, name);
             }
         }
-        if let Some(pid) = self.confirmed_prefix("conn.end:") {
+        if let Some(tag) = self.confirmed_prefix("conn.end:") {
+            let (pid, name) = tag.split_once(':').unwrap_or((&tag, ""));
             if let Ok(pid) = pid.parse::<u32>() {
                 if self.demo {
                     self.toast("Demo mode: nothing was ended.", false);
                 } else {
-                    match wf_traffic::procs::end_process(pid) {
+                    match wf_traffic::procs::end_process(pid, name) {
                         Ok(()) => {
                             self.toast("The process was ended.", false);
                             self.poll.connections_now.store(true, Ordering::Relaxed);
@@ -683,7 +684,7 @@ impl App {
                     ],
                     button: "End process".into(),
                     danger: true,
-                    tag: format!("conn.end:{}", c.pid),
+                    tag: format!("conn.end:{}:{}", c.pid, c.process),
                 });
             }
         }

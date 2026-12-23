@@ -13,7 +13,7 @@ use accounting::{AdapterMeta, AppAccounting, AppConn, AppFlow, NetAccounting};
 use std::collections::HashMap;
 use std::net::IpAddr;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::mpsc;
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
@@ -63,6 +63,7 @@ struct Shared {
     save_lock: Mutex<()>,
     dirty: AtomicBool,
     resolve_hosts: Arc<AtomicBool>,
+    keep_days: AtomicU32,
     stop: Mutex<bool>,
     wake: Condvar,
 }
@@ -133,6 +134,7 @@ impl Monitor {
             save_lock: Mutex::new(()),
             dirty: AtomicBool::new(false),
             resolve_hosts: Arc::new(AtomicBool::new(config.resolve_hosts)),
+            keep_days: AtomicU32::new(config.keep_days),
             stop: Mutex::new(false),
             wake: Condvar::new(),
         });
@@ -183,6 +185,11 @@ impl Monitor {
 
     pub fn set_resolve_hosts(&self, on: bool) {
         self.shared.resolve_hosts.store(on, Ordering::Relaxed);
+    }
+
+    /// Days of history to keep (0 = forever), from the next midnight on.
+    pub fn set_keep_days(&self, days: u32) {
+        self.shared.keep_days.store(days, Ordering::Relaxed);
     }
 
     /// Writes the usage database now (also done every minute and on drop).
@@ -590,7 +597,7 @@ impl Worker {
             }
             if today != self.last_day {
                 self.last_day = today;
-                db.prune(self.config.keep_days, today);
+                db.prune(self.shared.keep_days.load(Ordering::Relaxed), today);
                 changed = true;
             }
             if changed {

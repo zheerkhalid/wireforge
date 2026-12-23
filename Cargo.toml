@@ -3,7 +3,7 @@ members = [".", "crates/wf-traffic", "crates/wf-wifi", "crates/wf-tools", "crate
 resolver = "2"
 
 [workspace.package]
-version = "1.2.2"
+version = "1.2.3"
 edition = "2021"
 authors = ["Zheer Khalid (https://zheer.dev)"]
 homepage = "https://zheer.dev"
@@ -53,6 +53,7 @@ features = [
     "Win32_Foundation",
     "Win32_Globalization",
     "Win32_Security",
+    "Win32_Graphics_Dwm",
     "Win32_Graphics_Gdi",
     "Win32_System_Console",
     "Win32_System_LibraryLoader",

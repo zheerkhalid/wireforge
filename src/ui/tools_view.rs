@@ -923,6 +923,32 @@ impl WhoisState {
 
 type ActionOutcome = (&'static str, Result<String, String>);
 
+/// Runs every command, also after one that failed: "release" reports an error
+/// when just one adapter has no cable, and without the "renew" that follows
+/// the other adapters would stay without an address. The last command decides
+/// whether it worked.
+fn run_all(
+    commands: &[SystemCommand],
+    run: impl Fn(&SystemCommand) -> Result<String, String>,
+) -> Result<String, String> {
+    let mut parts: Vec<String> = Vec::new();
+    let mut ok = true;
+    for command in commands {
+        let result = run(command);
+        ok = result.is_ok();
+        let text = result.unwrap_or_else(|e| e);
+        if !text.trim().is_empty() {
+            parts.push(text.trim().to_string());
+        }
+    }
+    let output = parts.join("\n\n");
+    match (ok, output.is_empty()) {
+        (true, true) => Ok("Done.".to_string()),
+        (true, false) => Ok(output),
+        (false, _) => Err(output),
+    }
+}
+
 #[derive(Default)]
 struct ActionsState {
     /// The tag of the action that is running.
@@ -942,29 +968,7 @@ impl ActionsState {
         self.busy = Some(tag);
         let ctx = ctx.clone();
         std::thread::spawn(move || {
-            let mut output = String::new();
-            let mut result = Ok(());
-            for command in &commands {
-                match sysactions::run(command) {
-                    Ok(text) => {
-                        if !output.is_empty() {
-                            output.push_str("\n\n");
-                        }
-                        output.push_str(text.trim());
-                    }
-                    Err(e) => {
-                        result = Err(e);
-                        break;
-                    }
-                }
-            }
-            let outcome = match result {
-                Ok(()) if output.trim().is_empty() => Ok("Done.".to_string()),
-                Ok(()) => Ok(output),
-                Err(e) if output.is_empty() => Err(e),
-                Err(e) => Err(format!("{output}\n\n{e}")),
-            };
-            let _ = tx.send((tag, outcome));
+            let _ = tx.send((tag, run_all(&commands, sysactions::run)));
             ctx.request_repaint();
         });
     }
@@ -2898,6 +2902,26 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_failed_release_is_still_followed_by_renew() {
+        let commands = sysactions::renew_lease(None);
+        let ran = std::cell::RefCell::new(Vec::new());
+        let out = run_all(&commands, |c| {
+            ran.borrow_mut().push(c.args[0].clone());
+            match c.args[0].as_str() {
+                "/release" => Err("Ethernet has its media disconnected.".into()),
+                _ => Ok("New address".into()),
+            }
+        });
+        assert_eq!(*ran.borrow(), ["/release", "/renew"]);
+        assert_eq!(
+            out.unwrap(),
+            "Ethernet has its media disconnected.\n\nNew address"
+        );
+        assert_eq!(run_all(&commands, |_| Ok(String::new())).unwrap(), "Done.");
+        assert!(run_all(&commands, |_| Err("no".into())).is_err());
+    }
 
     #[test]
     fn view_argument_picks_the_tool() {

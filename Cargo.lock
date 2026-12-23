@@ -2441,7 +2441,7 @@ checksum = "a28ac98ddc8b9274cb41bb4d9d4d5c425b6020c50c46f25559911905610b4a88"
 
 [[package]]
 name = "wf-firewall"
-version = "1.2.2"
+version = "1.2.3"
 dependencies = [
  "serde",
  "serde_json",
@@ -2450,7 +2450,7 @@ dependencies = [
 
 [[package]]
 name = "wf-inventory"
-version = "1.2.2"
+version = "1.2.3"
 dependencies = [
  "serde",
  "windows",
@@ -2458,7 +2458,7 @@ dependencies = [
 
 [[package]]
 name = "wf-tools"
-version = "1.2.2"
+version = "1.2.3"
 dependencies = [
  "serde",
  "serde_json",
@@ -2467,7 +2467,7 @@ dependencies = [
 
 [[package]]
 name = "wf-traffic"
-version = "1.2.2"
+version = "1.2.3"
 dependencies = [
  "serde",
  "serde_json",
@@ -2476,7 +2476,7 @@ dependencies = [
 
 [[package]]
 name = "wf-wifi"
-version = "1.2.2"
+version = "1.2.3"
 dependencies = [
  "qrcode",
  "serde",
@@ -2824,7 +2824,7 @@ dependencies = [
 
 [[package]]
 name = "wireforge"
-version = "1.2.2"
+version = "1.2.3"
 dependencies = [
  "eframe",
  "embed-resource",

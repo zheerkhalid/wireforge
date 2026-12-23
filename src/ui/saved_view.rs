@@ -283,6 +283,14 @@ impl SavedPage {
         self.list.as_ref().map(Vec::len)
     }
 
+    /// Hides every password, the QR code and the export dialog.
+    pub(super) fn conceal(&mut self) {
+        self.reveal.hide_all();
+        self.qr = None;
+        self.export_open = false;
+        self.include_passwords = false;
+    }
+
     fn load(&mut self, ctx: &egui::Context) {
         self.reveal.hide_all();
         self.qr = None;
@@ -307,10 +315,7 @@ impl SavedPage {
         let open = app.tab == Tab::Saved;
         if self.was_open && !open && !app.still() {
             // Leaving the page hides every password again.
-            self.reveal.hide_all();
-            self.qr = None;
-            self.export_open = false;
-            self.include_passwords = false;
+            self.conceal();
         }
         self.was_open = open;
         if let Some(l) = &self.loading {

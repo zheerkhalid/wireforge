@@ -16,7 +16,7 @@ mod scan_tests;
 mod fuzz_tests;
 
 pub use backend::{NetBackend, RealNet, SnmpInfo};
-pub use book::{key_of as book_key, network_of, DeviceBook, MergeReport, OFFLINE_AFTER};
+pub use book::{key_of as book_key, network_of, parse_tags, DeviceBook, MergeReport, OFFLINE_AFTER};
 pub use kind::DeviceType;
 pub use names::Names;
 pub use net::{attached_networks, AttachedNetwork};

@@ -89,6 +89,28 @@ fn main() -> eframe::Result<()> {
         std::process::exit(1);
     }
 
+    // One copy per data folder; demo mode and screenshots touch no data.
+    let mut lock = None;
+    if !has("--demo") && !has("--screenshot") {
+        use wireforge::{single, sys};
+        let dir = wireforge::settings::data_dir();
+        let patience = if has(sys::WAIT_FLAG) { 20 } else { 0 };
+        match single::claim(&dir, std::time::Duration::from_secs(patience)) {
+            single::Start::First(l) => lock = l,
+            // The startup entry found it running already: nothing to do.
+            single::Start::AlreadyRunning if has("--minimized") => return Ok(()),
+            single::Start::AlreadyRunning => {
+                if !single::ask_to_show(&dir) {
+                    sys::message(
+                        "WireForge is already running as administrator. Open it from its icon \
+                         in the notification area.",
+                    );
+                }
+                return Ok(());
+            }
+        }
+    }
+
     let options = Options {
         demo: has("--demo"),
         screenshot: value("--screenshot").map(PathBuf::from),
@@ -96,7 +118,9 @@ fn main() -> eframe::Result<()> {
         light: has("--light"),
         minimized: has("--minimized"),
     };
-    ui::run(options, window_icon())
+    let result = ui::run(options, window_icon());
+    drop(lock); // everything is saved: the next copy may start
+    result
 }
 
 fn window_icon() -> egui::IconData {

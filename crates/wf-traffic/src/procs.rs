@@ -481,8 +481,10 @@ pub fn end_process_refusal(pid: u32, name: &str, own_pid: u32) -> Option<String>
     None
 }
 
-/// Ends a process (TerminateProcess) after the checks above.
-pub fn end_process(pid: u32) -> Result<(), String> {
+/// Ends a process (TerminateProcess) after the checks above. `expected` is the
+/// name the user was shown: Windows reuses process IDs, and another program
+/// that got the same one since must not be ended.
+pub fn end_process(pid: u32, expected: &str) -> Result<(), String> {
     let own = std::process::id();
     if let Some(reason) = end_process_refusal(pid, "", own) {
         return Err(reason);
@@ -490,6 +492,11 @@ pub fn end_process(pid: u32) -> Result<(), String> {
     let Some((name, _)) = process_name(pid) else {
         return Err("The process is no longer running.".into());
     };
+    if !file_name_of(expected).eq_ignore_ascii_case(file_name_of(&name)) {
+        return Err(format!(
+            "The process is no longer running (its ID now belongs to {name}). Nothing was ended."
+        ));
+    }
     if let Some(reason) = end_process_refusal(pid, &name, own) {
         return Err(reason);
     }
@@ -579,15 +586,15 @@ mod tests {
 
     #[test]
     fn end_process_refuses_before_touching_anything() {
-        assert!(end_process(0).is_err());
-        assert!(end_process(4).is_err());
-        assert!(end_process(std::process::id()).is_err());
+        assert!(end_process(0, "").is_err());
+        assert!(end_process(4, "").is_err());
+        assert!(end_process(std::process::id(), "").is_err());
     }
 
     #[test]
     fn end_process_of_a_missing_pid_fails_cleanly() {
         // PIDs are multiples of 4; this one cannot exist.
-        let err = end_process(0xFFFF_FFF3).expect_err("no such process");
+        let err = end_process(0xFFFF_FFF3, "").expect_err("no such process");
         assert!(err.contains("no longer running"), "{err}");
     }
 
@@ -643,7 +650,11 @@ mod tests {
             .spawn()
             .expect("spawn ping");
         let pid = child.id();
-        let result = end_process(pid);
+        // Another program than the one the user was shown: left alone.
+        let other = end_process(pid, "notepad.exe");
+        assert!(child.try_wait().expect("state").is_none(), "still running");
+        assert!(other.is_err_and(|e| e.contains("Nothing was ended")));
+        let result = end_process(pid, "PING.EXE");
         if result.is_err() {
             let _ = child.kill();
         }

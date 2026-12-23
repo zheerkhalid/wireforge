@@ -319,7 +319,9 @@ pub fn change(command: FwCommand, data_dir: &Path) -> Result<String, String> {
         wf_firewall::com::boot_time(now),
     )?;
     if let Some(e) = entry {
-        let _ = journal::append(data_dir, &e);
+        if let Err(err) = journal::append(data_dir, &e) {
+            return Ok(format!("{msg} (The journal could not be written: {err})"));
+        }
     }
     Ok(msg)
 }
