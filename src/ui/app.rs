@@ -1151,6 +1151,14 @@ fn spawn_icon_worker(tx: Sender<Msg>, ctx: egui::Context) -> Sender<(String, Str
     req_tx
 }
 
+/// Whether the pages must hear about the Wi-Fi link: always with an adapter,
+/// and once more when the adapter has gone (or the last link would stay shown).
+fn link_news(has_adapter: bool, had_adapter: &mut bool) -> bool {
+    let news = has_adapter || *had_adapter;
+    *had_adapter = has_adapter;
+    news
+}
+
 /// Fetches the slower inventory data in the background: adapters every five
 /// seconds, the Wi-Fi link every two, connections every two while that page
 /// is open. None of this sends anything on the network.
@@ -1158,6 +1166,7 @@ fn spawn_poller(tx: Sender<Msg>, ctx: egui::Context, flags: Arc<PollFlags>) {
     std::thread::spawn(move || {
         let mut tick: u64 = 0;
         let mut wifi_guid: Option<String> = None;
+        let mut had_wifi = false;
         while !flags.stop.load(Ordering::Relaxed) {
             let mut changed = false;
             if tick.is_multiple_of(10) {
@@ -1174,8 +1183,11 @@ fn spawn_poller(tx: Sender<Msg>, ctx: egui::Context, flags: Arc<PollFlags>) {
                 }
             }
             if tick.is_multiple_of(4) {
-                if let Some(guid) = &wifi_guid {
-                    let link = wf_wifi::wlan::current_link(guid).ok().flatten();
+                let link = wifi_guid
+                    .as_ref()
+                    .and_then(|guid| wf_wifi::wlan::current_link(guid).ok().flatten());
+                // An adapter that was unplugged ends its connection too.
+                if link_news(wifi_guid.is_some(), &mut had_wifi) {
                     if tx.send(Msg::Link(link)).is_err() {
                         return;
                     }
@@ -1271,5 +1283,20 @@ impl eframe::App for App {
         }
         // Dropping the tray window removes the icon and the meter.
         self.sys = None;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_removed_wifi_adapter_clears_the_link_once() {
+        let mut had = false;
+        assert!(!link_news(false, &mut had), "a PC without Wi-Fi");
+        assert!(link_news(true, &mut had));
+        assert!(link_news(true, &mut had));
+        assert!(link_news(false, &mut had), "the adapter was unplugged");
+        assert!(!link_news(false, &mut had));
     }
 }

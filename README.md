@@ -21,7 +21,7 @@ Live traffic, per-app usage, every connection, a simple app firewall, nearby Wi-
   <img alt="Local" src="https://img.shields.io/badge/data-stays%20on%20this%20PC-10C98F?style=flat-square" />
   <img alt="Setup and portable" src="https://img.shields.io/badge/setup%20%2B%20portable-no%20runtimes-10C98F?style=flat-square" />
   <img alt="No telemetry" src="https://img.shields.io/badge/telemetry-none-10C98F?style=flat-square" />
-  <img alt="Tests" src="https://img.shields.io/badge/tests-554%20passing-10C98F?style=flat-square" />
+  <img alt="Tests" src="https://img.shields.io/badge/tests-561%20passing-10C98F?style=flat-square" />
   <img alt="Made by Zheer Khalid" src="https://img.shields.io/badge/made%20by-Zheer%20Khalid-FF5A4E?style=flat-square" />
 </p>
 
@@ -259,7 +259,8 @@ cargo test --workspace
 | `WireForge.exe --demo` | Invented networks, devices and traffic |
 | `cargo run -p wf-wifi --example devscan` | One light scan of your own network, printing counts only |
 | `WireForge.exe --selftest` | Run each collector once and print only success and counts |
-| `WireForge.exe --screenshot out.png` | Render the window to a PNG and exit |
+| `WireForge.exe --demo --screenshot out.png` | Render the window to a PNG and exit |
+| `WireForge.exe --help`, `--version` | Print the options or the version. An unknown option prints the help and exits with code 2 |
 
 ### Firewall from the command line
 

@@ -138,7 +138,9 @@ pub fn shares(rows: &[UsageRow]) -> Vec<f32> {
         .collect()
 }
 
-pub fn live_table(apps: &[AppLive], units: fmt::Units) -> Table {
+/// The live list as an export table. Without per-app counting (`counted`) the
+/// speeds and totals are unknown: they are left empty rather than written as 0.
+pub fn live_table(apps: &[AppLive], units: fmt::Units, counted: bool) -> Table {
     let mut t = Table::new(
         "Apps using the network",
         &[
@@ -154,17 +156,18 @@ pub fn live_table(apps: &[AppLive], units: fmt::Units) -> Table {
             "Connections",
         ],
     );
+    let known = |text: String| if counted { text } else { String::new() };
     for a in apps {
         t.push(vec![
             a.name.clone(),
             a.path.clone(),
             a.pids.len().to_string(),
-            fmt::rate(a.rate.down, units),
-            fmt::rate(a.rate.up, units),
-            fmt::bytes(a.session.rx),
-            fmt::bytes(a.session.tx),
-            fmt::bytes(a.today.rx),
-            fmt::bytes(a.today.tx),
+            known(fmt::rate(a.rate.down, units)),
+            known(fmt::rate(a.rate.up, units)),
+            known(fmt::bytes(a.session.rx)),
+            known(fmt::bytes(a.session.tx)),
+            known(fmt::bytes(a.today.rx)),
+            known(fmt::bytes(a.today.tx)),
             a.connections.to_string(),
         ]);
     }
@@ -317,7 +320,7 @@ impl App {
         let etw = matches!(self.snap.per_app_mode, PerAppMode::Etw);
         let list = sorted_apps(&self.snap.apps, &self.apps.search, self.apps.sort);
         if export {
-            let table = live_table(&list, units);
+            let table = live_table(&list, units, etw);
             self.export(&[table], "Apps using the network", "wireforge-apps");
         }
         if let Some(sel) = &self.apps.selected {
@@ -965,7 +968,10 @@ mod tests {
     #[test]
     fn export_tables() {
         let apps = vec![app("a.exe", 2048.0, 0.0, 2, 1024)];
-        let t = live_table(&apps, fmt::Units::Bytes);
+        let unknown = live_table(&apps, fmt::Units::Bytes, false);
+        assert!(unknown.rows[0][3..9].iter().all(String::is_empty));
+        assert!(!unknown.rows[0][0].is_empty());
+        let t = live_table(&apps, fmt::Units::Bytes, true);
         assert_eq!(t.columns.len(), t.rows[0].len());
         assert_eq!(t.rows[0][3], "2.00 KB/s");
         let tables = usage_tables(

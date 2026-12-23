@@ -222,6 +222,10 @@ pub fn guess(d: &KnownDevice) -> (DeviceType, String) {
             format!("Its name or maker points to network storage (\"{k}\")"),
         );
     }
+    // Every recent Mac also offers AirPlay, which alone would make it a TV.
+    if let Some(k) = has(&["macbook", "imac", "mac mini", "mac-mini", "mac studio", "mac-studio"]) {
+        return (DeviceType::Computer, format!("Its name points to a computer (\"{k}\")"));
+    }
     if let Some(k) = has(&[
         "mediarenderer",
         "_googlecast",
@@ -436,6 +440,20 @@ mod tests {
         );
         assert_eq!(guess(&dev()).0, DeviceType::Generic);
         assert!(guess(&dev()).1.contains("Not enough"));
+    }
+
+    #[test]
+    fn a_mac_is_a_computer_although_it_offers_airplay() {
+        let mac = |name: &str| {
+            with(|d| {
+                d.name = Some(name.into());
+                d.services = vec!["_airplay".into(), "_raop".into()];
+                d.kind_hint = Some("AirPlay device".into());
+            })
+        };
+        assert_eq!(mac("Maple-MacBook-Pro"), DeviceType::Computer);
+        assert_eq!(mac("Maple-iMac"), DeviceType::Computer);
+        assert_eq!(mac("Living-Room"), DeviceType::Tv);
     }
 
     #[test]

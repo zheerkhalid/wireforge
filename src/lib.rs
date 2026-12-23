@@ -4,6 +4,7 @@
 //! `wf-tools`); this library holds settings, export, demo data and the user
 //! interface. `main.rs` only parses the command line and opens the window.
 pub mod demo;
+pub mod cli;
 pub mod export;
 pub mod firewall;
 pub mod fmt;

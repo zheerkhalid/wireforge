@@ -1,5 +1,17 @@
 # Changelog
 
+## 1.2.4
+
+### Fixed
+- `WireForge.exe --version` prints the version. An unknown or incomplete option prints the help and exits with an error; before, it was ignored and the program opened.
+- `--screenshot` works only together with `--demo`. Alone it read this PC and could save usage next to a copy that was running.
+- **Channel suggestion:** on the band you are connected to, your own router no longer counts as interference, so you are not told to leave a channel that only you use.
+- When a USB Wi-Fi adapter was unplugged, its last connection stayed on the Overview and Wi-Fi pages.
+- "Public IP address" can be tried again after an error. Before, it needed a restart.
+- The export of the live app list leaves speeds and totals empty when they are not counted (without administrator rights). It used to say 0 B.
+- Macs were listed as TVs because they offer AirPlay.
+- "This PC" said "1 modules" for one memory module and showed empty brackets for an update without a date.
+
 ## 1.2.3
 
 ### Fixed

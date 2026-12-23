@@ -391,11 +391,21 @@ impl App {
                                     self.public_ip = None;
                                 }
                             }
+                            // A failed attempt can be repeated.
+                            Some(Err(_)) if self.public_ip_busy => {
+                                ui.add(egui::Spinner::new().size(14.0).color(p.accent));
+                            }
                             Some(Err(e)) => {
+                                let again =
+                                    ui.link(RichText::new("Try again").size(12.5)).clicked();
                                 ui.add(
                                     egui::Label::new(RichText::new(e).size(12.5).color(p.danger))
                                         .truncate(),
-                                );
+                                )
+                                .on_hover_text(e);
+                                if again {
+                                    self.fetch_public_ip(&ctx);
+                                }
                             }
                             None if self.public_ip_busy => {
                                 ui.add(egui::Spinner::new().size(14.0).color(p.accent));

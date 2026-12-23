@@ -247,7 +247,10 @@ impl DevicesPage {
                             pc.processors.first().map(|c| format!("{} cores", c.cores)).unwrap_or_default(),
                             pc.processors.first().map(|c| c.name.clone()).unwrap_or_default(),
                         ),
-                        2 => ("Memory", size_text(pc.computer.memory_bytes.max(pc.memory.iter().map(|m| m.bytes).sum())), format!("{} modules", pc.memory.len())),
+                        2 => ("Memory", size_text(pc.computer.memory_bytes.max(pc.memory.iter().map(|m| m.bytes).sum())), match pc.memory.len() {
+                            1 => "1 module".to_string(),
+                            n => format!("{n} modules"),
+                        }),
                         _ => ("Programs", pc.software.len().to_string(), format!("{} updates", pc.updates.len())),
                     };
                     charts::stat(ui, caption, &value, &note);
@@ -275,7 +278,7 @@ impl DevicesPage {
                         widgets::kv(ui, "Installed", &pc.os.installed);
                         widgets::kv(ui, "Last start", &pc.os.last_boot);
                         widgets::kv(ui, "Language", &pc.os.language);
-                        widgets::kv(ui, "Latest update", &pc.updates.first().map(|u| format!("{} ({})", u.id, u.installed)).unwrap_or_default());
+                        widgets::kv(ui, "Latest update", &pc.updates.first().map(|u| if u.installed.is_empty() { u.id.clone() } else { format!("{} ({})", u.id, u.installed) }).unwrap_or_default());
                     });
                 }
             });

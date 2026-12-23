@@ -214,20 +214,43 @@ fn plural(n: u32) -> String {
     }
 }
 
+/// Whether two entries come from the same radio of one router: the same access
+/// point, or another network name (such as a guest network) it sends out. Those
+/// share the channel and an address that differs in the first or last byte only.
+fn same_radio(own: &Bss, other: &Bss) -> bool {
+    let middle = |b: &Bss| b.bssid.get(3..14).map(str::to_ascii_lowercase);
+    own.bssid == other.bssid
+        || (own.band == other.band
+            && own.channel == other.channel
+            && middle(own).is_some()
+            && middle(own) == middle(other))
+}
+
 /// The least crowded channel of a band (2.4 GHz only ever suggests 1, 6 or 11).
 ///
 /// 5 GHz prefers a channel without radar duties (non-DFS) when it is as quiet
 /// as the quietest DFS channel, and says so when the pick is a DFS channel.
 /// 6 GHz gives `None` when no 6 GHz network was seen: the scan cannot tell
 /// whether this PC or the router can use that band at all.
+///
+/// The router this PC is connected to does not count: it would move along, so
+/// its own (strong) signal says nothing against the channel it is on.
 pub fn best_channel(networks: &[Bss], band: Band) -> Option<ChannelSuggestion> {
     const TIE: f32 = 0.005;
+    let own = networks.iter().find(|b| b.connected && b.band == band);
+    let others: Vec<Bss> = networks
+        .iter()
+        .filter(|b| own.is_none_or(|own| !same_radio(own, b)))
+        .cloned()
+        .collect();
+    let seen = networks.iter().filter(|b| b.band == band).count();
+    let networks = &others[..];
     let in_band = networks.iter().filter(|b| b.band == band).count();
     let candidates: Vec<u16> = match band {
         Band::B24 => vec![1, 6, 11],
         Band::B5 => CHANNELS_5.to_vec(),
         Band::B6 => {
-            if in_band == 0 {
+            if seen == 0 {
                 return None;
             }
             standard_channels(Band::B6)
@@ -252,7 +275,8 @@ pub fn best_channel(networks: &[Bss], band: Band) -> Option<ChannelSuggestion> {
         Band::B24 => {
             if in_band == 0 {
                 format!(
-                    "No 2.4 GHz networks were seen, so channel {channel} is as good as the other non-overlapping channels (1, 6 and 11)."
+                    "No {}2.4 GHz networks were seen, so channel {channel} is as good as the other non-overlapping channels (1, 6 and 11).",
+                    if seen > 0 { "other " } else { "" }
                 )
             } else if overlapping == 0 {
                 format!(
@@ -602,6 +626,32 @@ mod tests {
         assert!(pick.reason.contains("free"));
     }
 
+    #[test]
+    fn your_own_router_does_not_count_against_its_channel() {
+        let ap = |bssid: &str, channel, dbm, connected| Bss {
+            bssid: bssid.into(),
+            connected,
+            ..net(Band::B24, channel, dbm, 20)
+        };
+        let nets = [
+            ap("00:00:5E:00:53:10", 11, -35, true),
+            // The guest network of the same router.
+            ap("02:00:5E:00:53:11", 11, -35, false),
+            ap("00:00:5E:00:53:A0", 1, -70, false),
+            ap("00:00:5E:00:53:B0", 6, -72, false),
+        ];
+        let pick = best_channel(&nets, Band::B24).unwrap();
+        assert_eq!(pick.channel, 11);
+        assert!(pick.reason.contains("none of the 2 networks"), "{}", pick.reason);
+        // Alone on the band, and the only sign that 6 GHz can be used here.
+        let pick = best_channel(&nets[..1], Band::B24).unwrap();
+        assert!(pick.reason.starts_with("No other 2.4 GHz networks"));
+        let six = [Bss {
+            connected: true,
+            ..net(Band::B6, 37, -40, 80)
+        }];
+        assert!(best_channel(&six, Band::B6).is_some());
+    }
     #[test]
     fn best_24_prefers_weaker_interference() {
         // One network on each of 1, 6, 11: the weakest neighbour wins.
